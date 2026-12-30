@@ -247,9 +247,10 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Requests COLOR_MODE_HDR and a 10-bit BT.2020 PQ surface matched to the running session's HDR state. */
+    /** Requests COLOR_MODE_HDR and a 10-bit BT.2020 PQ surface matched to the running session's HDR state, and gives both back after it. */
     private fun applyDisplayColorMode() {
-        val wantHdr = session.hdrActive && supportsHdr10(this, display)
+        val seen = session.on || session.state == Session.State.Closing
+        val wantHdr = seen && session.hdrActive && supportsHdr10(this, display)
         val mode = if (wantHdr) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
         if (window.colorMode != mode) {
             window.colorMode = mode
