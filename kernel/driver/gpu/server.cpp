@@ -2158,6 +2158,23 @@ void encode_fp16_to_pq(Image& im, u32 w, u32 h) {
     barrier();
 }
 
+void release_hdr(Image& im) {
+    if (im.hdr_fp16_view && g_hdr_enc.bound == im.hdr_fp16_view) g_hdr_enc.bound = {};
+    if (im.hdr_view) vkDestroyImageView(g_dev, im.hdr_view, nullptr);
+    if (im.hdr_image) vkDestroyImage(g_dev, im.hdr_image, nullptr);
+    if (im.hdr_memory.block != ~0u) give_memory(im.hdr_memory);
+    if (im.hdr_fp16_view) vkDestroyImageView(g_dev, im.hdr_fp16_view, nullptr);
+    if (im.hdr_fp16) vkDestroyImage(g_dev, im.hdr_fp16, nullptr);
+    if (im.hdr_fp16_memory.block != ~0u) give_memory(im.hdr_fp16_memory);
+    im.hdr_view = {};
+    im.hdr_image = {};
+    im.hdr_memory = {};
+    im.hdr_fp16_view = {};
+    im.hdr_fp16 = {};
+    im.hdr_fp16_memory = {};
+    im.hdr_pq = false;
+}
+
 void promote_hdr(Image& im) {
     if (im.hdr_pq || im.hdr_image) return;
     if (!init_hdr_enc()) return;
@@ -2182,9 +2199,8 @@ void promote_hdr(Image& im) {
         vi.format = VK_FORMAT_R16G16B16A16_SFLOAT;
         vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         if (vkCreateImageView(g_dev, &vi, nullptr, &im.hdr_fp16_view) != VK_SUCCESS) {
-            vkDestroyImage(g_dev, im.hdr_fp16, nullptr);
-            give_memory(im.hdr_fp16_memory);
-            im.hdr_fp16 = {}; im.hdr_fp16_view = {}; return;
+            release_hdr(im);
+            return;
         }
         VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -2193,9 +2209,14 @@ void promote_hdr(Image& im) {
         b.image = im.hdr_fp16;
         b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         vkCmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-        VkClearColorValue black{{0.f, 0.f, 0.f, 1.f}};
-        VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdClearColorImage(g_cmd, im.hdr_fp16, VK_IMAGE_LAYOUT_GENERAL, &black, 1, &all);
+        // Copy existing frame contents from im.image into hdr_fp16 so partial updates keep prior pixels.
+        const int32_t iw = int32_t(im.is.width), ih = int32_t(std::max(1u, im.is.height));
+        VkImageBlit blit{};
+        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        blit.srcOffsets[1] = {iw, ih, 1};
+        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        blit.dstOffsets[1] = {iw, ih, 1};
+        vkCmdBlitImage(g_cmd, im.image, VK_IMAGE_LAYOUT_GENERAL, im.hdr_fp16, VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_NEAREST);
         barrier();
     }
     // 2. Output 10-bit PQ target encoded from hdr_fp16 right before Present copies to c.to.
@@ -2209,10 +2230,8 @@ void promote_hdr(Image& im) {
         i.samples = VK_SAMPLE_COUNT_1_BIT;
         i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         if (vkCreateImage(g_dev, &i, nullptr, &im.hdr_image) != VK_SUCCESS) {
-            vkDestroyImageView(g_dev, im.hdr_fp16_view, nullptr);
-            vkDestroyImage(g_dev, im.hdr_fp16, nullptr);
-            give_memory(im.hdr_fp16_memory);
-            im.hdr_fp16 = {}; im.hdr_fp16_view = {}; im.hdr_image = {}; return;
+            release_hdr(im);
+            return;
         }
         VkMemoryRequirements r;
         vkGetImageMemoryRequirements(g_dev, im.hdr_image, &r);
@@ -2224,12 +2243,8 @@ void promote_hdr(Image& im) {
         vi.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
         vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         if (vkCreateImageView(g_dev, &vi, nullptr, &im.hdr_view) != VK_SUCCESS) {
-            vkDestroyImage(g_dev, im.hdr_image, nullptr);
-            give_memory(im.hdr_memory);
-            vkDestroyImageView(g_dev, im.hdr_fp16_view, nullptr);
-            vkDestroyImage(g_dev, im.hdr_fp16, nullptr);
-            give_memory(im.hdr_fp16_memory);
-            im.hdr_fp16 = {}; im.hdr_fp16_view = {}; im.hdr_image = {}; im.hdr_view = {}; return;
+            release_hdr(im);
+            return;
         }
         VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -2301,6 +2316,10 @@ void clear_uav(const ClearCmd& c) {
         if (f.view == 4) x.float32[0] = x.float32[3];
         VkImageSubresourceRange r{VK_IMAGE_ASPECT_COLOR_BIT, v->is.mip, 1, v->image->is.dimension == 3 ? 0 : v->is.first, v->image->is.dimension == 3 ? 1 : std::max(1u, v->is.count)};
         vkCmdClearColorImage(g_cmd, v->image->image, VK_IMAGE_LAYOUT_GENERAL, &x, 1, &r);
+        if (v->image->hdr_pq && v->image->hdr_fp16 && v->is.mip == 0 && v->is.first == 0) {
+            VkImageSubresourceRange hr{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(g_cmd, v->image->hdr_fp16, VK_IMAGE_LAYOUT_GENERAL, &x, 1, &hr);
+        }
         return;
     }
     Buffer* b = g_buffers.get(v->is.resource);
@@ -2467,12 +2486,7 @@ void run(const Command* c) {
             g_images[id] = nullptr;
             if (im->hdr_fp16_view && g_hdr_enc.bound == im->hdr_fp16_view) g_hdr_enc.bound = {};
             later([im] {
-                if (im->hdr_view) vkDestroyImageView(g_dev, im->hdr_view, nullptr);
-                if (im->hdr_image) vkDestroyImage(g_dev, im->hdr_image, nullptr);
-                if (im->hdr_memory.block != ~0u) give_memory(im->hdr_memory);
-                if (im->hdr_fp16_view) vkDestroyImageView(g_dev, im->hdr_fp16_view, nullptr);
-                if (im->hdr_fp16) vkDestroyImage(g_dev, im->hdr_fp16, nullptr);
-                if (im->hdr_fp16_memory.block != ~0u) give_memory(im->hdr_fp16_memory);
+                release_hdr(*im);
                 vkDestroyImage(g_dev, im->image, nullptr);
                 give_memory(im->memory);
             });
