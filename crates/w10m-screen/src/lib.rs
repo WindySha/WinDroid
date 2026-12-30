@@ -355,7 +355,7 @@ void main() {\n\
     float max_diff = max(diff.r, max(diff.g, diff.b));\n\
     float h_peak = max(est709.r, max(est709.g, est709.b));\n\
     float s_peak = max(sdr_srgb.r, max(sdr_srgb.g, sdr_srgb.b));\n\
-    if (s_peak < 0.08 && max_diff > 0.10) {\n\
+    if (s_peak < 0.15 && max_diff > 0.03) {\n\
         o_color = vec4(sdr_pq, 1.0);\n\
         return;\n\
     }\n\

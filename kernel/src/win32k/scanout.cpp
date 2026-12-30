@@ -227,8 +227,11 @@ bool flip(const u8* pixels, u32 pitch, i32 w, i32 h, const std::vector<Rect>& pa
                 if (!hdr_w) {
                     occ_n = 0;
                     // MinUser CoreWindows are not in desktop()->first_child(); reserve W10M's 48-epx navigation bar
-                    // (width-scaled from 360 epx = 192 px on 1440x2560, matching dwmcore's CoreWindow height exactly).
-                    const i32 nav_h = std::min(h / 4, w * 48 / 360);
+                    // scaled by the active display factor (m.w is 2x the app's epx width: 720 -> 360 epx = 192 px on 1440x2560,
+                    // 640 -> 320 epx = 216 px on 1440x3120).
+                    const i32 nav_h = (m.w > 0)
+                        ? std::min(h / 4, static_cast<i32>((static_cast<i64>(w) * 96 + m.w / 2) / m.w))
+                        : std::min(h / 4, w * 48 / 360);
                     dst = Rect{0, 0, w, std::max(1, h - nav_h)};
                 } else {
                     u32 kept = 0;
