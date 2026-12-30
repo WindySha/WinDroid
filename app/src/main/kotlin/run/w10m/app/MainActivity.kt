@@ -421,6 +421,7 @@ class MainActivity : Activity() {
         menu.visibility = if (closing) View.GONE else View.VISIBLE
         Look.dress(this, light = look.colors.light && !fullscreen)
         window.insetsController?.apply { if (fullscreen) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars()) }
+        applyDisplayColorMode()
         placeMenu()
         applyDisplayRefreshRate()
         updateFpsHud()
