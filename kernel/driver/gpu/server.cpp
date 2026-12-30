@@ -1989,9 +1989,6 @@ struct HdrEnc {
     VkDescriptorSetLayout set_layout = {};
     VkPipelineLayout layout = {};
     VkPipeline pipe = {};
-    VkDescriptorPool pool = {};
-    VkDescriptorSet set = {};
-    VkImageView bound = {};
     bool tried = false;
 } g_hdr_enc;
 
@@ -2100,11 +2097,6 @@ bool init_hdr_enc() {
     if (vkCreateDescriptorSetLayout(g_dev, &dli, nullptr, &g_hdr_enc.set_layout) != VK_SUCCESS) return false;
     VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &g_hdr_enc.set_layout};
     if (vkCreatePipelineLayout(g_dev, &pli, nullptr, &g_hdr_enc.layout) != VK_SUCCESS) return false;
-    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1};
-    VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 1, 1, &ps};
-    if (vkCreateDescriptorPool(g_dev, &dpi, nullptr, &g_hdr_enc.pool) != VK_SUCCESS) return false;
-    VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, g_hdr_enc.pool, 1, &g_hdr_enc.set_layout};
-    if (vkAllocateDescriptorSets(g_dev, &dsai, &g_hdr_enc.set) != VK_SUCCESS) return false;
     VkShaderModule vs = {}, fs = {};
     VkShaderModuleCreateInfo vmi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, vs_spv.size() * 4, vs_spv.data()};
     VkShaderModuleCreateInfo fmi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, fs_spv.size() * 4, fs_spv.data()};
@@ -2138,12 +2130,11 @@ bool init_hdr_enc() {
 
 void encode_fp16_to_pq(Image& im, u32 w, u32 h) {
     if (!init_hdr_enc()) return;
-    if (g_hdr_enc.bound != im.hdr_fp16_view) {
-        VkDescriptorImageInfo di{{}, im.hdr_fp16_view, VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, g_hdr_enc.set, 0, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &di};
-        vkUpdateDescriptorSets(g_dev, 1, &wr, 0, nullptr);
-        g_hdr_enc.bound = im.hdr_fp16_view;
-    }
+    // A set of this submission's own: the ones before may still be read by the GPU.
+    const VkDescriptorSet set = take_set(g_hdr_enc.set_layout);
+    VkDescriptorImageInfo di{{}, im.hdr_fp16_view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &di};
+    vkUpdateDescriptorSets(g_dev, 1, &wr, 0, nullptr);
     VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     att.imageView = im.hdr_view;
     att.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
@@ -2156,7 +2147,7 @@ void encode_fp16_to_pq(Image& im, u32 w, u32 h) {
     ri.pColorAttachments = &att;
     vkCmdBeginRendering(g_cmd, &ri);
     vkCmdBindPipeline(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_hdr_enc.pipe);
-    vkCmdBindDescriptorSets(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_hdr_enc.layout, 0, 1, &g_hdr_enc.set, 0, nullptr);
+    vkCmdBindDescriptorSets(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_hdr_enc.layout, 0, 1, &set, 0, nullptr);
     VkViewport v{0, 0, float(w), float(h), 0, 1};
     VkRect2D sc{{0, 0}, {w, h}};
     vkCmdSetViewport(g_cmd, 0, 1, &v);
@@ -2171,7 +2162,6 @@ void encode_fp16_to_pq(Image& im, u32 w, u32 h) {
 }
 
 void release_hdr(Image& im) {
-    if (im.hdr_fp16_view && g_hdr_enc.bound == im.hdr_fp16_view) g_hdr_enc.bound = {};
     if (im.hdr_view) vkDestroyImageView(g_dev, im.hdr_view, nullptr);
     if (im.hdr_image) vkDestroyImage(g_dev, im.hdr_image, nullptr);
     if (im.hdr_memory.block != ~0u) give_memory(im.hdr_memory);
@@ -2496,7 +2486,6 @@ void run(const Command* c) {
         flush_clears();
         if (auto im = g_images[id]) {
             g_images[id] = nullptr;
-            if (im->hdr_fp16_view && g_hdr_enc.bound == im->hdr_fp16_view) g_hdr_enc.bound = {};
             later([im] {
                 release_hdr(*im);
                 vkDestroyImage(g_dev, im->image, nullptr);
