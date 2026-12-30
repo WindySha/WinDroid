@@ -39,6 +39,7 @@
 #include "bptc.hpp"
 #include "dxbc.hpp"
 #include "formats.hpp"
+#include "spirv.hpp"
 
 using namespace gpu;
 
@@ -469,6 +470,9 @@ void give_memory(const Piece& p) {
 struct Image {
     VkImage image = {};
     Piece memory;
+    VkImage hdr_fp16 = {};
+    Piece hdr_fp16_memory;
+    VkImageView hdr_fp16_view = {};
     VkImage hdr_image = {};
     Piece hdr_memory;
     VkImageView hdr_view = {};
@@ -1183,7 +1187,7 @@ void render_to(const std::shared_ptr<View>* color, u32 n, const std::shared_ptr<
     auto attach = [&](VkRenderingAttachmentInfo& i, const std::shared_ptr<View>& v, u32 aspect) {
         i = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         if (!v || !v->view) return;
-        i.imageView = (v->image && v->image->hdr_pq && v->image->hdr_view && v->is.mip == 0 && v->is.first == 0) ? v->image->hdr_view : v->view;
+        i.imageView = (v->image && v->image->hdr_pq && v->image->hdr_fp16_view && v->is.mip == 0 && v->is.first == 0) ? v->image->hdr_fp16_view : v->view;
         i.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         i.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         i.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -1581,7 +1585,7 @@ bool prepare_pipeline() {
             k.blend[i].mask = 0;
             continue;
         }
-        k.color[i] = (v->image && v->image->hdr_pq && v->is.mip == 0 && v->is.first == 0) ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 : v->format;
+        k.color[i] = (v->image && v->image->hdr_pq && v->is.mip == 0 && v->is.first == 0) ? VK_FORMAT_R16G16B16A16_SFLOAT : v->format;
         samples = v->samples;
         key[0].out[i] = v->type;
         if (i == 0 && v->image && v->image->hdr_pq && v->is.mip == 0 && v->is.first == 0) {
@@ -1594,8 +1598,7 @@ bool prepare_pipeline() {
                     }
                 }
             }
-            const bool straight_alpha = blend && blend->is.target[0].enable && blend->is.target[0].src == 5;  // D3D11_BLEND_SRC_ALPHA
-            key[0].sdr_to_pq = reads_r10 ? 2 : (straight_alpha ? 3 : 1);
+            key[0].sdr_to_pq = reads_r10 ? 2 : 0;
         }
         if (format_of(v->is.format).view == 4) k.alpha_red |= 1u << i;
         if (blend) k.blend[i] = blend->is.target[i];
@@ -1970,43 +1973,268 @@ void generate_mips(const View& v) {
     }
 }
 
+struct HdrEnc {
+    VkDescriptorSetLayout set_layout = {};
+    VkPipelineLayout layout = {};
+    VkPipeline pipe = {};
+    VkDescriptorPool pool = {};
+    VkDescriptorSet set = {};
+    VkImageView bound = {};
+    bool tried = false;
+} g_hdr_enc;
+
+bool init_hdr_enc() {
+    if (g_hdr_enc.pipe) return true;
+    if (g_hdr_enc.tried) return false;
+    g_hdr_enc.tried = true;
+    using namespace spv;
+    // Fullscreen triangle vertex shader (gl_VertexIndex -> NDC quad, no vertex buffer).
+    std::vector<u32> vs_spv;
+    {
+        Module m;
+        m.cap(1);  // Shader
+        u32 v_out = m.global(Output, m.f32(4));
+        m.decorate(v_out, BuiltIn, {BPosition});
+        u32 v_idx = m.global(Input, m.sint());
+        m.decorate(v_idx, BuiltIn, {BVertexIndex});
+        u32 fn = m.id();
+        u32 ft_void = m.type(OpTypeFunction, {m.void_()});
+        m.put(OpFunction, {m.void_(), fn, 0, ft_void});
+        m.label(m.id());
+        u32 vi = m.op(OpLoad, m.sint(), {v_idx});
+        u32 ux = m.op(OpShiftLeftLogical, m.sint(), {vi, m.ci(1)});
+        u32 vx = m.op(OpBitwiseAnd, m.sint(), {ux, m.ci(2)});
+        u32 vy = m.op(OpBitwiseAnd, m.sint(), {vi, m.ci(2)});
+        u32 fx = m.op(OpFSub, m.f32(), {m.op(OpFMul, m.f32(), {m.op(OpConvertSToF, m.f32(), {vx}), m.cf(2.0f)}), m.cf(1.0f)});
+        u32 fy = m.op(OpFSub, m.f32(), {m.op(OpFMul, m.f32(), {m.op(OpConvertSToF, m.f32(), {vy}), m.cf(2.0f)}), m.cf(1.0f)});
+        m.put(OpStore, {v_out, m.op(OpCompositeConstruct, m.f32(4), {fx, fy, m.cf(0.0f), m.cf(1.0f)})});
+        m.put(OpReturn, {});
+        m.put(OpFunctionEnd, {});
+        vs_spv = m.finish(0, fn);  // Vertex
+    }
+    // Fragment shader: texelFetch(u_fp16, ivec2(gl_FragCoord.xy), 0) -> unclamped sRGB EOTF -> BT.709->BT.2020 -> PQ.
+    std::vector<u32> fs_spv;
+    {
+        Module m;
+        m.cap(1);  // Shader
+        u32 img_t = m.type(OpTypeImage, {m.f32(), 1, 0, 0, 0, 1, 0});  // 2D float sampled image
+        u32 u_tex = m.global(UniformConstant, img_t);
+        m.decorate(u_tex, DescriptorSet, {0});
+        m.decorate(u_tex, Binding, {0});
+        u32 f_pos = m.global(Input, m.f32(4));
+        m.decorate(f_pos, BuiltIn, {BFragCoord});
+        u32 o_col = m.global(Output, m.f32(4));
+        m.decorate(o_col, Location, {0});
+        u32 fn = m.id();
+        m.mode(7);  // OriginUpperLeft
+        u32 ft_void = m.type(OpTypeFunction, {m.void_()});
+        m.put(OpFunction, {m.void_(), fn, 0, ft_void});
+        m.label(m.id());
+        u32 ft = m.f32(), v3 = m.f32(3), b3 = m.bool_(3);
+        auto f3 = [&](float x) { return m.splat(m.cf(x), v3, 3); };
+        auto pow3_safe = [&](u32 x, float e) {
+            u32 safe = m.glsl(NMax, v3, {x, f3(1e-12f)});
+            u32 lg = m.glsl(Log2, v3, {safe});
+            u32 res = m.glsl(Exp2, v3, {m.op(OpFMul, v3, {lg, f3(e)})});
+            u32 zero = m.op(OpFOrdGreaterThanEqual, b3, {f3(0.0f), x});
+            return m.op(OpSelect, v3, {zero, f3(0.0f), res});
+        };
+        u32 fc = m.op(OpLoad, m.f32(4), {f_pos});
+        u32 ixy = m.op(OpConvertFToS, m.sint(2), {m.op(OpVectorShuffle, m.f32(2), {fc, fc, 0, 1})});
+        u32 tex = m.op(OpLoad, img_t, {u_tex});
+        u32 c4 = m.op(OpImageFetch, m.f32(4), {tex, ixy, 2, m.ci(0)});
+        u32 s = m.glsl(NMax, v3, {m.op(OpVectorShuffle, v3, {c4, c4, 0, 1, 2}), f3(0.0f)});
+        // Unclamped sRGB EOTF (values > 1.0 encode HDR > 203 nits)
+        u32 lo = m.op(OpFMul, v3, {s, f3(1.0f / 12.92f)});
+        u32 hi = pow3_safe(m.op(OpFMul, v3, {m.op(OpFAdd, v3, {s, f3(0.055f)}), f3(1.0f / 1.055f)}), 2.4f);
+        u32 is_lo = m.op(OpFOrdGreaterThanEqual, b3, {f3(0.04045f), s});
+        u32 lin7 = m.op(OpSelect, v3, {is_lo, lo, hi});
+        u32 sr = m.op(OpCompositeExtract, ft, {lin7, 0});
+        u32 sg = m.op(OpCompositeExtract, ft, {lin7, 1});
+        u32 sb = m.op(OpCompositeExtract, ft, {lin7, 2});
+        auto row = [&](float c0, float c1, float c2) {
+            u32 t0 = m.op(OpFMul, ft, {sr, m.cf(c0)});
+            u32 t1 = m.op(OpFMul, ft, {sg, m.cf(c1)});
+            u32 t2 = m.op(OpFMul, ft, {sb, m.cf(c2)});
+            return m.op(OpFAdd, ft, {m.op(OpFAdd, ft, {t0, t1}), t2});
+        };
+        u32 lin20 = m.op(OpCompositeConstruct, v3, {
+            row(0.6274040f, 0.3292820f, 0.0433136f),
+            row(0.0690970f, 0.9195400f, 0.0113612f),
+            row(0.0163916f, 0.0880132f, 0.8955950f),
+        });
+        u32 y = m.glsl(NClamp, v3, {m.op(OpVectorTimesScalar, v3, {lin20, m.cf(0.0203f)}), f3(0.0f), f3(1.0f)});
+        constexpr float m1 = 2610.0f / 16384.0f;
+        constexpr float m2 = 2523.0f / 4096.0f * 128.0f;
+        constexpr float c1 = 3424.0f / 4096.0f;
+        constexpr float c2 = 2413.0f / 4096.0f * 32.0f;
+        constexpr float c3 = 2392.0f / 4096.0f * 32.0f;
+        u32 yp = pow3_safe(y, m1);
+        u32 num = m.op(OpFAdd, v3, {f3(c1), m.op(OpFMul, v3, {f3(c2), yp})});
+        u32 den = m.op(OpFAdd, v3, {f3(1.0f), m.op(OpFMul, v3, {f3(c3), yp})});
+        u32 pq = pow3_safe(m.op(OpFDiv, v3, {num, den}), m2);
+        m.put(OpStore, {o_col, m.op(OpCompositeConstruct, m.f32(4), {
+            m.op(OpCompositeExtract, ft, {pq, 0}),
+            m.op(OpCompositeExtract, ft, {pq, 1}),
+            m.op(OpCompositeExtract, ft, {pq, 2}),
+            m.cf(1.0f),
+        })});
+        m.put(OpReturn, {});
+        m.put(OpFunctionEnd, {});
+        fs_spv = m.finish(4, fn);  // Fragment
+    }
+    VkDescriptorSetLayoutBinding b{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo dli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 1, &b};
+    if (vkCreateDescriptorSetLayout(g_dev, &dli, nullptr, &g_hdr_enc.set_layout) != VK_SUCCESS) return false;
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &g_hdr_enc.set_layout};
+    if (vkCreatePipelineLayout(g_dev, &pli, nullptr, &g_hdr_enc.layout) != VK_SUCCESS) return false;
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1};
+    VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 1, 1, &ps};
+    if (vkCreateDescriptorPool(g_dev, &dpi, nullptr, &g_hdr_enc.pool) != VK_SUCCESS) return false;
+    VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, g_hdr_enc.pool, 1, &g_hdr_enc.set_layout};
+    if (vkAllocateDescriptorSets(g_dev, &dsai, &g_hdr_enc.set) != VK_SUCCESS) return false;
+    VkShaderModule vs = {}, fs = {};
+    VkShaderModuleCreateInfo vmi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, vs_spv.size() * 4, vs_spv.data()};
+    VkShaderModuleCreateInfo fmi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, fs_spv.size() * 4, fs_spv.data()};
+    if (vkCreateShaderModule(g_dev, &vmi, nullptr, &vs) != VK_SUCCESS) return false;
+    if (vkCreateShaderModule(g_dev, &fmi, nullptr, &fs) != VK_SUCCESS) { vkDestroyShaderModule(g_dev, vs, nullptr); return false; }
+    VkPipelineShaderStageCreateInfo st[2]{
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main"},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main"},
+    };
+    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, nullptr, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, nullptr, 0, 1, nullptr, 1, nullptr};
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL; rs.cullMode = VK_CULL_MODE_NONE; rs.lineWidth = 1.f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineColorBlendAttachmentState ba{}; ba.colorWriteMask = 0xF;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 1; cb.pAttachments = &ba;
+    VkDynamicState dyn[2]{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, nullptr, 0, 2, dyn};
+    VkFormat cf = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+    VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, nullptr, 0, 1, &cf};
+    VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri, 0, 2, st, &vi, &ia, nullptr, &vp, &rs, &ms, nullptr, &cb, &dy, g_hdr_enc.layout};
+    VkResult r = vkCreateGraphicsPipelines(g_dev, {}, 1, &gp, nullptr, &g_hdr_enc.pipe);
+    vkDestroyShaderModule(g_dev, vs, nullptr);
+    vkDestroyShaderModule(g_dev, fs, nullptr);
+    if (r != VK_SUCCESS) { g_hdr_enc.pipe = {}; return false; }
+    return true;
+}
+
+void encode_fp16_to_pq(Image& im, u32 w, u32 h) {
+    if (!init_hdr_enc()) return;
+    if (g_hdr_enc.bound != im.hdr_fp16_view) {
+        VkDescriptorImageInfo di{{}, im.hdr_fp16_view, VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, g_hdr_enc.set, 0, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &di};
+        vkUpdateDescriptorSets(g_dev, 1, &wr, 0, nullptr);
+        g_hdr_enc.bound = im.hdr_fp16_view;
+    }
+    VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    att.imageView = im.hdr_view;
+    att.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea.extent = {w, h};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &att;
+    vkCmdBeginRendering(g_cmd, &ri);
+    vkCmdBindPipeline(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_hdr_enc.pipe);
+    vkCmdBindDescriptorSets(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_hdr_enc.layout, 0, 1, &g_hdr_enc.set, 0, nullptr);
+    VkViewport v{0, 0, float(w), float(h), 0, 1};
+    VkRect2D sc{{0, 0}, {w, h}};
+    vkCmdSetViewport(g_cmd, 0, 1, &v);
+    vkCmdSetScissor(g_cmd, 0, 1, &sc);
+    vkCmdDraw(g_cmd, 3, 1, 0, 0);
+    vkCmdEndRendering(g_cmd);
+    g_rec.pipeline = {};
+    g_rec.layout = {};
+    g_rec.state = true;
+    g_rec.fresh = true;
+    barrier();
+}
+
 void promote_hdr(Image& im) {
     if (im.hdr_pq || im.hdr_image) return;
-    VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    i.imageType = VK_IMAGE_TYPE_2D;
-    i.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
-    i.extent = {im.is.width, std::max(1u, im.is.height), 1};
-    i.mipLevels = 1;
-    i.arrayLayers = 1;
-    i.samples = VK_SAMPLE_COUNT_1_BIT;
-    i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    if (vkCreateImage(g_dev, &i, nullptr, &im.hdr_image) != VK_SUCCESS) {
-        im.hdr_image = {};
-        return;
+    if (!init_hdr_enc()) return;
+    // 1. Live FP16 target: stores native sRGB [0,1] for SDR UI + unclamped sRGB >1.0 for HDR10 highlights.
+    {
+        VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        i.imageType = VK_IMAGE_TYPE_2D;
+        i.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+        i.extent = {im.is.width, std::max(1u, im.is.height), 1};
+        i.mipLevels = 1;
+        i.arrayLayers = 1;
+        i.samples = VK_SAMPLE_COUNT_1_BIT;
+        i.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (vkCreateImage(g_dev, &i, nullptr, &im.hdr_fp16) != VK_SUCCESS) { im.hdr_fp16 = {}; return; }
+        VkMemoryRequirements r;
+        vkGetImageMemoryRequirements(g_dev, im.hdr_fp16, &r);
+        im.hdr_fp16_memory = take_memory(r);
+        vkBindImageMemory(g_dev, im.hdr_fp16, g_blocks[im.hdr_fp16_memory.block].memory, im.hdr_fp16_memory.offset);
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = im.hdr_fp16;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(g_dev, &vi, nullptr, &im.hdr_fp16_view) != VK_SUCCESS) {
+            vkDestroyImage(g_dev, im.hdr_fp16, nullptr);
+            give_memory(im.hdr_fp16_memory);
+            im.hdr_fp16 = {}; im.hdr_fp16_view = {}; return;
+        }
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        b.image = im.hdr_fp16;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
     }
-    VkMemoryRequirements r;
-    vkGetImageMemoryRequirements(g_dev, im.hdr_image, &r);
-    im.hdr_memory = take_memory(r);
-    vkBindImageMemory(g_dev, im.hdr_image, g_blocks[im.hdr_memory.block].memory, im.hdr_memory.offset);
-    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = im.hdr_image;
-    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
-    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    if (vkCreateImageView(g_dev, &vi, nullptr, &im.hdr_view) != VK_SUCCESS) {
-        vkDestroyImage(g_dev, im.hdr_image, nullptr);
-        give_memory(im.hdr_memory);
-        im.hdr_image = {};
-        im.hdr_view = {};
-        return;
+    // 2. Output 10-bit PQ target encoded from hdr_fp16 right before Present copies to c.to.
+    {
+        VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        i.imageType = VK_IMAGE_TYPE_2D;
+        i.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+        i.extent = {im.is.width, std::max(1u, im.is.height), 1};
+        i.mipLevels = 1;
+        i.arrayLayers = 1;
+        i.samples = VK_SAMPLE_COUNT_1_BIT;
+        i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (vkCreateImage(g_dev, &i, nullptr, &im.hdr_image) != VK_SUCCESS) {
+            vkDestroyImageView(g_dev, im.hdr_fp16_view, nullptr);
+            vkDestroyImage(g_dev, im.hdr_fp16, nullptr);
+            give_memory(im.hdr_fp16_memory);
+            im.hdr_fp16 = {}; im.hdr_fp16_view = {}; im.hdr_image = {}; return;
+        }
+        VkMemoryRequirements r;
+        vkGetImageMemoryRequirements(g_dev, im.hdr_image, &r);
+        im.hdr_memory = take_memory(r);
+        vkBindImageMemory(g_dev, im.hdr_image, g_blocks[im.hdr_memory.block].memory, im.hdr_memory.offset);
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = im.hdr_image;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(g_dev, &vi, nullptr, &im.hdr_view) != VK_SUCCESS) {
+            vkDestroyImage(g_dev, im.hdr_image, nullptr);
+            give_memory(im.hdr_memory);
+            vkDestroyImageView(g_dev, im.hdr_fp16_view, nullptr);
+            vkDestroyImage(g_dev, im.hdr_fp16, nullptr);
+            give_memory(im.hdr_fp16_memory);
+            im.hdr_fp16 = {}; im.hdr_fp16_view = {}; im.hdr_image = {}; im.hdr_view = {}; return;
+        }
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        b.image = im.hdr_image;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
     }
-    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-    b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    b.image = im.hdr_image;
-    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
     im.hdr_pq = true;
 }
 
@@ -2016,8 +2244,12 @@ void present(const PresentCmd& c) {
     outside();
     bool use_hdr = false;
     if (g_header && g_header->hdr_enable && im->is.format == 87 && im->is.samples == 1 && im->is.mips == 1 && im->is.layers == 1) {
-        if (im->hdr_pq && im->hdr_image) use_hdr = true;
-        else promote_hdr(*im);
+        if (im->hdr_pq && im->hdr_image && im->hdr_fp16_view) {
+            encode_fp16_to_pq(*im, c.width, c.height);
+            use_hdr = true;
+        } else {
+            promote_hdr(*im);
+        }
     }
     if (g_header) g_header->hdr_presented = use_hdr ? 1 : 0;
     VkImage from = use_hdr ? im->hdr_image : im->image;

@@ -346,4 +346,8 @@
     <string name="installer_unknown_package">不支持的文件类型，请选择 .appx、.appxbundle、.msix、.msixbundle、.xap、.cer 或 .zip 文件。</string>
     <string name="installer_dep_badge">依赖</string>
     <string name="installer_cert_badge">证书</string>
+    <string name="hdr_restart_title">重新启动 Windows？</string>
+    <string name="hdr_restart_message">HDR 显示设置将在下次启动 Windows 时生效。</string>
+    <string name="hdr_restart_now">立即重启</string>
+    <string name="hdr_restart_later">稍后</string>
 </resources>

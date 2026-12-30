@@ -347,4 +347,8 @@
     <string name="installer_unknown_package">Unsupported file type. Choose an .appx, .appxbundle, .msix, .msixbundle, .xap, .cer, or .zip file.</string>
     <string name="installer_dep_badge">Dependency</string>
     <string name="installer_cert_badge">Certificate</string>
+    <string name="hdr_restart_title">Restart Windows?</string>
+    <string name="hdr_restart_message">The HDR display setting applies the next time Windows starts.</string>
+    <string name="hdr_restart_now">Restart now</string>
+    <string name="hdr_restart_later">Later</string>
 </resources>

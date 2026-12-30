@@ -383,7 +383,7 @@ class SettingsActivity : Activity() {
                 toggle(R.string.hdr_display, R.string.hdr_display_about, session.windows.hdr) { on ->
                     if (session.windows.hdr != on) {
                         session.windows.hdr = on
-                        askRestartForDisplay()
+                        askRestartForHdr()
                     }
                 }
             }
@@ -525,6 +525,19 @@ class SettingsActivity : Activity() {
             .show()
     }
 
+    private fun askRestartForHdr() {
+        if (!session.on) return
+        Ask(
+            this,
+            getString(R.string.hdr_restart_title),
+            getString(R.string.hdr_restart_message),
+            R.string.hdr_restart_now,
+            R.string.hdr_restart_later,
+        ) {
+            session.restart()
+            openWindows()
+        }.show()
+    }
     private fun updateAotSummary() {
         val info = session.windows.aotCacheInfo()
         aotSummary.text = if (info.moduleCount > 0) {

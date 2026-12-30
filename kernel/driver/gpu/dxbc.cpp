@@ -772,7 +772,8 @@ private:
             };
             if (r.link && alpha_red(i)) m_.put(OpStore, {r.link, m_.op(OpVectorShuffle, m_.f32(4), {whole(), value, 3, 3, 3, 3})});
             else if (r.link && sdr_to_pq(i)) {
-                // Convert premultiplied sRGB o0.rgb -> linear BT.709 -> BT.2020 (203 nits) -> ST.2084 PQ.
+                // key_.sdr_to_pq == 2: dwmcore converts HDR10 ST.2084 PQ -> linear scRGB (1.0 = 80 nits).
+                // Map into unclamped sRGB (1.0 = 203 nits) so SDR UI blends natively in sRGB space inside FP16!
                 u32 v = whole();
                 u32 ft = m_.f32(), v3 = m_.f32(3), bt = m_.bool_(), b3 = m_.bool_(3);
                 auto f3 = [&](float x) { return m_.splat(m_.cf(x), v3, 3); };
@@ -787,48 +788,13 @@ private:
                 u32 has_a = m_.op(OpFOrdGreaterThan, bt, {a, m_.cf(0.0001f)});
                 u32 inv_a = m_.op(OpSelect, ft, {has_a, m_.op(OpFDiv, ft, {m_.cf(1.0f), m_.op(OpSelect, ft, {has_a, a, m_.cf(1.0f)})}), m_.cf(0.0f)});
                 u32 rgb = m_.op(OpVectorShuffle, v3, {v, v, 0, 1, 2});
-                const bool straight = (key_.sdr_to_pq == 3);
-                u32 unpre = straight ? rgb : m_.op(OpVectorTimesScalar, v3, {rgb, inv_a});
-                u32 y;
-                if (key_.sdr_to_pq == 2) {
-                    // dwmcore converts HDR10 ST.2084 PQ -> linear scRGB (1.0 = 80 nits).
-                    // Scale back to normalized 10,000-nit PQ domain (80 / 10000 = 0.008) without clipping >1.0.
-                    y = m_.glsl(NClamp, v3, {m_.op(OpVectorTimesScalar, v3, {unpre, m_.cf(0.008f)}), f3(0.0f), f3(1.0f)});
-                } else {
-                    // SDR UI: sRGB o0.rgb -> linear BT.709 -> BT.2020 (203 nits) -> ST.2084 PQ.
-                    u32 s = m_.glsl(NClamp, v3, {unpre, f3(0.0f), f3(1.0f)});
-                    // sRGB EOTF
-                    u32 lo = m_.op(OpFMul, v3, {s, f3(1.0f / 12.92f)});
-                    u32 hi = pow3_safe(m_.op(OpFMul, v3, {m_.op(OpFAdd, v3, {s, f3(0.055f)}), f3(1.0f / 1.055f)}), 2.4f);
-                    u32 is_lo = m_.op(OpFOrdGreaterThanEqual, b3, {f3(0.04045f), s});
-                    u32 lin7 = m_.op(OpSelect, v3, {is_lo, lo, hi});
-                    // BT.709 -> BT.2020, scaled to 203 nits / 10000 nits (0.0203)
-                    u32 sr = m_.op(OpCompositeExtract, ft, {lin7, 0});
-                    u32 sg = m_.op(OpCompositeExtract, ft, {lin7, 1});
-                    u32 sb = m_.op(OpCompositeExtract, ft, {lin7, 2});
-                    auto row = [&](float c0, float c1, float c2) {
-                        u32 t0 = m_.op(OpFMul, ft, {sr, m_.cf(c0)});
-                        u32 t1 = m_.op(OpFMul, ft, {sg, m_.cf(c1)});
-                        u32 t2 = m_.op(OpFMul, ft, {sb, m_.cf(c2)});
-                        return m_.op(OpFAdd, ft, {m_.op(OpFAdd, ft, {t0, t1}), t2});
-                    };
-                    u32 r20 = row(0.6274040f, 0.3292820f, 0.0433136f);
-                    u32 g20 = row(0.0690970f, 0.9195400f, 0.0113612f);
-                    u32 b20 = row(0.0163916f, 0.0880132f, 0.8955950f);
-                    u32 lin20 = m_.op(OpCompositeConstruct, v3, {r20, g20, b20});
-                    y = m_.glsl(NClamp, v3, {m_.op(OpVectorTimesScalar, v3, {lin20, m_.cf(0.0203f)}), f3(0.0f), f3(1.0f)});
-                }
-                // ST.2084 PQ inverse EOTF
-                constexpr float m1 = 2610.0f / 16384.0f;
-                constexpr float m2 = 2523.0f / 4096.0f * 128.0f;
-                constexpr float c1 = 3424.0f / 4096.0f;
-                constexpr float c2 = 2413.0f / 4096.0f * 32.0f;
-                constexpr float c3 = 2392.0f / 4096.0f * 32.0f;
-                u32 yp = pow3_safe(y, m1);
-                u32 num = m_.op(OpFAdd, v3, {f3(c1), m_.op(OpFMul, v3, {f3(c2), yp})});
-                u32 den = m_.op(OpFAdd, v3, {f3(1.0f), m_.op(OpFMul, v3, {f3(c3), yp})});
-                u32 pq = pow3_safe(m_.op(OpFDiv, v3, {num, den}), m2);
-                u32 out_rgb = straight ? pq : m_.op(OpVectorTimesScalar, v3, {pq, a});
+                u32 lin = m_.glsl(NMax, v3, {m_.op(OpVectorTimesScalar, v3, {rgb, inv_a}), f3(0.0f)});
+                u32 l = m_.op(OpVectorTimesScalar, v3, {lin, m_.cf(80.0f / 203.0f)});
+                u32 lo = m_.op(OpFMul, v3, {l, f3(12.92f)});
+                u32 hi = m_.op(OpFSub, v3, {m_.op(OpFMul, v3, {f3(1.055f), pow3_safe(l, 1.0f / 2.4f)}), f3(0.055f)});
+                u32 is_lo = m_.op(OpFOrdGreaterThanEqual, b3, {f3(0.0031308f), l});
+                u32 s = m_.op(OpSelect, v3, {is_lo, lo, hi});
+                u32 out_rgb = m_.op(OpVectorTimesScalar, v3, {s, a});
                 u32 out_v = m_.op(OpCompositeConstruct, m_.f32(4), {
                     m_.op(OpCompositeExtract, ft, {out_rgb, 0}),
                     m_.op(OpCompositeExtract, ft, {out_rgb, 1}),
