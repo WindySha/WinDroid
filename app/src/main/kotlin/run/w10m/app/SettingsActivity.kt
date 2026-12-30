@@ -22,6 +22,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -376,6 +377,9 @@ class SettingsActivity : Activity() {
                 addView(refreshValue, look.full(4))
                 addView(look.button(R.string.refresh_rate_change) { showRefreshRatePicker() }, look.own(10))
                 toggle(R.string.show_fps, R.string.show_fps_about, session.windows.showFps) { session.windows.showFps = it }
+                if (supportsHdr10(display)) {
+                    toggle(R.string.hdr_display, R.string.hdr_display_about, session.windows.hdr) { session.windows.hdr = it }
+                }
             }
             addView(graphics)
             heading(R.string.settings_performance)

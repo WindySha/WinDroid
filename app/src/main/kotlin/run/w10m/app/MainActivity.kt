@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.ColorStateList
@@ -73,6 +74,7 @@ class MainActivity : Activity() {
         screen.onSeen = { yes ->
             surfaceReady = yes
             applyDisplayRefreshRate()
+            if (yes) applyDisplayColorMode()
             // The page before this one can lose its surface after this one has got its own; Windows would stop drawing.
             if (session.page === this) session.seen(yes)
         }
@@ -99,6 +101,7 @@ class MainActivity : Activity() {
         session.wifi.onAsk = ::askForNames
         session.wifi.onPanel = ::openNetworks
         applyDisplayRefreshRate()
+        applyDisplayColorMode()
         updateFpsHud()
         show(session.state)
 
@@ -187,6 +190,7 @@ class MainActivity : Activity() {
         resumed = true
         session.wifi.returned()
         applyDisplayRefreshRate()
+        applyDisplayColorMode()
         updateFpsHud()
         guide.look()
         askForCamera()
@@ -222,6 +226,16 @@ class MainActivity : Activity() {
             val text = "%.1f FPS · %dHz".format(java.util.Locale.ROOT, fps, session.targetRefreshRate())
             runOnUiThread { if (!isDestroyed && ::fpsBadge.isInitialized && session.windows.showFps) fpsBadge.text = text }
         }
+    }
+
+    /** Requests COLOR_MODE_HDR and a 10-bit BT.2020 PQ surface when opted in on an HDR10-capable display. */
+    private fun applyDisplayColorMode() {
+        val wantHdr = session.windows.hdr && supportsHdr10(display)
+        val mode = if (wantHdr) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
+        if (window.colorMode != mode) {
+            window.colorMode = mode
+        }
+        screen.setHdr(wantHdr)
     }
 
     /**
