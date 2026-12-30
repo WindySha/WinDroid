@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "../boot.hpp"
 #include "../log.hpp"
 #include "../spawn.hpp"
 #include "../vm.hpp"
@@ -123,6 +124,12 @@ std::shared_ptr<Link> start(std::string& why) {
         if (session().verified.load(std::memory_order_acquire)) {
             l->header->skip_self_test = 1;
             l->header->use_copy = session().use_copy.load(std::memory_order_acquire) ? 1 : 0;
+        }
+        {
+            std::u16string path = upcase(process().image_path);
+            const auto slash = path.find_last_of(u'\\');
+            const std::u16string name = slash == std::u16string::npos ? path : path.substr(slash + 1);
+            l->header->hdr_enable = (g_config.hdr && name == u"DWM.EXE") ? 1 : 0;
         }
         if (const char* n = std::getenv("POCKETNT_GPU_FAIL")) l->header->fail_shader = static_cast<u32>(std::atoi(n));
         pid = spawn_gpu({sv[1], mem, log_fd()});
@@ -224,6 +231,14 @@ bool gpu_fit() {
     std::string why;
     if (first && !(g_first = start(why))) return give_up(why), false;
     return true;
+}
+
+bool dwm_hdr_presented() {
+    std::lock_guard lk(g_mu);
+    for (auto& [n, l] : g_links) {
+        if (l && l->header && l->header->hdr_enable && l->header->hdr_presented) return true;
+    }
+    return false;
 }
 
 bool is_start() {

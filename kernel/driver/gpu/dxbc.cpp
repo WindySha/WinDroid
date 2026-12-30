@@ -521,7 +521,7 @@ private:
     void store(const Operand& o, u32 v, T t, bool saturate = false) {
         if (o.type == NUL) return;
         int n = count(o.mask);
-        if (saturate) v = m_.glsl(NClamp, type(F, n), {v, fs(0, n), fs(1, n)});
+        if (saturate && key_.sdr_to_pq != 2) v = m_.glsl(NClamp, type(F, n), {v, fs(0, n), fs(1, n)});
         if (o.type == OUTPUT_DEPTH || o.type == OUTPUT_DEPTH_GREATER_EQUAL || o.type == OUTPUT_DEPTH_LESS_EQUAL) {
             m_.put(OpStore, {depth_, as(v, t, F, 1)});
             return;
@@ -612,6 +612,7 @@ private:
     }
 
     bool alpha_red(u32 i) const { return stage_ == Stage::Pixel && i < 8 && key_.alpha_red >> i & 1; }
+    bool sdr_to_pq(u32 i) const { return stage_ == Stage::Pixel && i == 0 && key_.sdr_to_pq != 0; }
     Reg& output(u32 i) {
         Reg& r = out_[i];
         if (r.var || r.link) return r;
@@ -632,7 +633,7 @@ private:
             info_.outputs |= 1u << (i & 31);
         }
         if (stage_ == Stage::Hull) return r;
-        bool direct = r.system.empty() && t == F && !index_out_ && key_.so.empty() && !alpha_red(i);
+        bool direct = r.system.empty() && t == F && !index_out_ && key_.so.empty() && !alpha_red(i) && !sdr_to_pq(i);
         if (direct) {
             r.var = r.link;
             r.storage = Output;
@@ -770,6 +771,71 @@ private:
                 return value = m_.op(OpLoad, m_.f32(4), {from});
             };
             if (r.link && alpha_red(i)) m_.put(OpStore, {r.link, m_.op(OpVectorShuffle, m_.f32(4), {whole(), value, 3, 3, 3, 3})});
+            else if (r.link && sdr_to_pq(i)) {
+                // Convert premultiplied sRGB o0.rgb -> linear BT.709 -> BT.2020 (203 nits) -> ST.2084 PQ.
+                u32 v = whole();
+                u32 ft = m_.f32(), v3 = m_.f32(3), bt = m_.bool_(), b3 = m_.bool_(3);
+                auto f3 = [&](float x) { return m_.splat(m_.cf(x), v3, 3); };
+                auto pow3_safe = [&](u32 x, float e) {
+                    u32 safe = m_.glsl(NMax, v3, {x, f3(1e-12f)});
+                    u32 lg = m_.glsl(Log2, v3, {safe});
+                    u32 res = m_.glsl(Exp2, v3, {m_.op(OpFMul, v3, {lg, f3(e)})});
+                    u32 zero = m_.op(OpFOrdGreaterThanEqual, b3, {f3(0.0f), x});
+                    return m_.op(OpSelect, v3, {zero, f3(0.0f), res});
+                };
+                u32 a = m_.glsl(NClamp, ft, {m_.op(OpCompositeExtract, ft, {v, 3}), m_.cf(0.0f), m_.cf(1.0f)});
+                u32 has_a = m_.op(OpFOrdGreaterThan, bt, {a, m_.cf(0.0001f)});
+                u32 inv_a = m_.op(OpSelect, ft, {has_a, m_.op(OpFDiv, ft, {m_.cf(1.0f), m_.op(OpSelect, ft, {has_a, a, m_.cf(1.0f)})}), m_.cf(0.0f)});
+                u32 rgb = m_.op(OpVectorShuffle, v3, {v, v, 0, 1, 2});
+                u32 y;
+                if (key_.sdr_to_pq == 2) {
+                    // dwmcore converts HDR10 ST.2084 PQ -> linear scRGB (1.0 = 80 nits).
+                    // Scale back to normalized 10,000-nit PQ domain (80 / 10000 = 0.008) without clipping >1.0.
+                    u32 lin = m_.op(OpVectorTimesScalar, v3, {rgb, inv_a});
+                    y = m_.glsl(NClamp, v3, {m_.op(OpVectorTimesScalar, v3, {lin, m_.cf(0.008f)}), f3(0.0f), f3(1.0f)});
+                } else {
+                    // SDR UI: premultiplied sRGB o0.rgb -> linear BT.709 -> BT.2020 (203 nits) -> ST.2084 PQ.
+                    u32 s = m_.glsl(NClamp, v3, {m_.op(OpVectorTimesScalar, v3, {rgb, inv_a}), f3(0.0f), f3(1.0f)});
+                    // sRGB EOTF
+                    u32 lo = m_.op(OpFMul, v3, {s, f3(1.0f / 12.92f)});
+                    u32 hi = pow3_safe(m_.op(OpFMul, v3, {m_.op(OpFAdd, v3, {s, f3(0.055f)}), f3(1.0f / 1.055f)}), 2.4f);
+                    u32 is_lo = m_.op(OpFOrdGreaterThanEqual, b3, {f3(0.04045f), s});
+                    u32 lin7 = m_.op(OpSelect, v3, {is_lo, lo, hi});
+                    // BT.709 -> BT.2020, scaled to 203 nits / 10000 nits (0.0203)
+                    u32 sr = m_.op(OpCompositeExtract, ft, {lin7, 0});
+                    u32 sg = m_.op(OpCompositeExtract, ft, {lin7, 1});
+                    u32 sb = m_.op(OpCompositeExtract, ft, {lin7, 2});
+                    auto row = [&](float c0, float c1, float c2) {
+                        u32 t0 = m_.op(OpFMul, ft, {sr, m_.cf(c0)});
+                        u32 t1 = m_.op(OpFMul, ft, {sg, m_.cf(c1)});
+                        u32 t2 = m_.op(OpFMul, ft, {sb, m_.cf(c2)});
+                        return m_.op(OpFAdd, ft, {m_.op(OpFAdd, ft, {t0, t1}), t2});
+                    };
+                    u32 r20 = row(0.6274040f, 0.3292820f, 0.0433136f);
+                    u32 g20 = row(0.0690970f, 0.9195400f, 0.0113612f);
+                    u32 b20 = row(0.0163916f, 0.0880132f, 0.8955950f);
+                    u32 lin20 = m_.op(OpCompositeConstruct, v3, {r20, g20, b20});
+                    y = m_.glsl(NClamp, v3, {m_.op(OpVectorTimesScalar, v3, {lin20, m_.cf(0.0203f)}), f3(0.0f), f3(1.0f)});
+                }
+                // ST.2084 PQ inverse EOTF
+                constexpr float m1 = 2610.0f / 16384.0f;
+                constexpr float m2 = 2523.0f / 4096.0f * 128.0f;
+                constexpr float c1 = 3424.0f / 4096.0f;
+                constexpr float c2 = 2413.0f / 4096.0f * 32.0f;
+                constexpr float c3 = 2392.0f / 4096.0f * 32.0f;
+                u32 yp = pow3_safe(y, m1);
+                u32 num = m_.op(OpFAdd, v3, {f3(c1), m_.op(OpFMul, v3, {f3(c2), yp})});
+                u32 den = m_.op(OpFAdd, v3, {f3(1.0f), m_.op(OpFMul, v3, {f3(c3), yp})});
+                u32 pq = pow3_safe(m_.op(OpFDiv, v3, {num, den}), m2);
+                u32 out_rgb = m_.op(OpVectorTimesScalar, v3, {pq, a});
+                u32 out_v = m_.op(OpCompositeConstruct, m_.f32(4), {
+                    m_.op(OpCompositeExtract, ft, {out_rgb, 0}),
+                    m_.op(OpCompositeExtract, ft, {out_rgb, 1}),
+                    m_.op(OpCompositeExtract, ft, {out_rgb, 2}),
+                    a,
+                });
+                m_.put(OpStore, {r.link, out_v});
+            }
             else if (r.link && (r.link != r.var || out_array_)) m_.put(OpStore, {r.link, as(whole(), F, T(r.link_type), 4)});
             for (auto& s : r.system) {
                 switch (s.name) {

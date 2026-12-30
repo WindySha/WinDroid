@@ -469,6 +469,10 @@ void give_memory(const Piece& p) {
 struct Image {
     VkImage image = {};
     Piece memory;
+    VkImage hdr_image = {};
+    Piece hdr_memory;
+    VkImageView hdr_view = {};
+    bool hdr_pq = false;
     ImageCmd is{};
     Format format;
     bool deep = false;  // a depth format
@@ -1179,7 +1183,7 @@ void render_to(const std::shared_ptr<View>* color, u32 n, const std::shared_ptr<
     auto attach = [&](VkRenderingAttachmentInfo& i, const std::shared_ptr<View>& v, u32 aspect) {
         i = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         if (!v || !v->view) return;
-        i.imageView = v->view;
+        i.imageView = (v->image && v->image->hdr_pq && v->image->hdr_view && v->is.mip == 0 && v->is.first == 0) ? v->image->hdr_view : v->view;
         i.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         i.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         i.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -1577,9 +1581,21 @@ bool prepare_pipeline() {
             k.blend[i].mask = 0;
             continue;
         }
-        k.color[i] = v->format;
+        k.color[i] = (v->image && v->image->hdr_pq && v->is.mip == 0 && v->is.first == 0) ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 : v->format;
         samples = v->samples;
         key[0].out[i] = v->type;
+        if (i == 0 && v->image && v->image->hdr_pq && v->is.mip == 0 && v->is.first == 0) {
+            bool reads_r10 = false;
+            for (u32 ti = 0; ti < 16; ++ti) {
+                if (u32 tid = x.stage[0].textures[ti]) {
+                    if (View* sv = g_views.get(tid); sv && sv->image && (sv->image->is.format == 23 || sv->image->is.format == 24 || sv->is.format == 23 || sv->is.format == 24)) {
+                        reads_r10 = true;
+                        break;
+                    }
+                }
+            }
+            key[0].sdr_to_pq = reads_r10 ? 2 : 1;
+        }
         if (format_of(v->is.format).view == 4) k.alpha_red |= 1u << i;
         if (blend) k.blend[i] = blend->is.target[i];
         if (v->type || !(g_header->formats[v->is.format] & Blendable)) k.blend[i].enable = 0;
@@ -1953,11 +1969,57 @@ void generate_mips(const View& v) {
     }
 }
 
+void promote_hdr(Image& im) {
+    if (im.hdr_pq || im.hdr_image) return;
+    VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    i.imageType = VK_IMAGE_TYPE_2D;
+    i.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+    i.extent = {im.is.width, std::max(1u, im.is.height), 1};
+    i.mipLevels = 1;
+    i.arrayLayers = 1;
+    i.samples = VK_SAMPLE_COUNT_1_BIT;
+    i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (vkCreateImage(g_dev, &i, nullptr, &im.hdr_image) != VK_SUCCESS) {
+        im.hdr_image = {};
+        return;
+    }
+    VkMemoryRequirements r;
+    vkGetImageMemoryRequirements(g_dev, im.hdr_image, &r);
+    im.hdr_memory = take_memory(r);
+    vkBindImageMemory(g_dev, im.hdr_image, g_blocks[im.hdr_memory.block].memory, im.hdr_memory.offset);
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = im.hdr_image;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(g_dev, &vi, nullptr, &im.hdr_view) != VK_SUCCESS) {
+        vkDestroyImage(g_dev, im.hdr_image, nullptr);
+        give_memory(im.hdr_memory);
+        im.hdr_image = {};
+        im.hdr_view = {};
+        return;
+    }
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    b.image = im.hdr_image;
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    im.hdr_pq = true;
+}
+
 void present(const PresentCmd& c) {
     Image* im = g_images.get(c.image);
     if (!im) return;
     outside();
-    VkImage from = im->image;
+    bool use_hdr = false;
+    if (g_header && g_header->hdr_enable && im->is.format == 87 && im->is.samples == 1 && im->is.mips == 1 && im->is.layers == 1) {
+        if (im->hdr_pq && im->hdr_image) use_hdr = true;
+        else promote_hdr(*im);
+    }
+    if (g_header) g_header->hdr_presented = use_hdr ? 1 : 0;
+    VkImage from = use_hdr ? im->hdr_image : im->image;
     if (im->is.samples > 1) {
         ImageCmd r = im->is;
         r.samples = 1, r.mips = r.layers = 1, r.bind = 0x28, r.id = 0;
@@ -2385,6 +2447,7 @@ void run(const Command* c) {
         auto& s = x.stage[k.stage];
         memcpy(s.textures + k.start, &k + 1, k.count * 4);
         s.dirty = true;
+        if (k.stage == 0 && g_header && g_header->hdr_enable) g_rec.pipeline_dirty = true;
         for (u32 i = k.start; i < k.start + k.count && i < 16; ++i)
             if (const u8 f = large_format(g_views.get(s.textures[i])); f != s.large[i]) s.large[i] = f, g_rec.pipeline_dirty = true;
         break;

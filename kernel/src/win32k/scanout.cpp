@@ -180,6 +180,12 @@ bool flip(const u8* pixels, u32 pitch, i32 w, i32 h, const std::vector<Rect>& pa
         return false;
     }
     const u64 now = interrupt_time_100ns();
+    // Single-pass GPU HDR10 path: when dwm.exe's pntgpu compositor promotes its swap chain to true
+    // A2B10G10R10_UNORM_PACK32 (BT.2020 PQ), the incoming frame is already 10-bit PQ with exact
+    // z-order, alpha blending, resolution, and occlusion — send it straight to w10m-screen.
+    if (g_config.hdr && format == kFrameFormatBgra8 && dwm_hdr_presented()) {
+        format = kFrameFormatRgb10A2Pq;
+    }
     // Two-plane GPU HDR10 path: when an HDR10 swap chain is updating hdr_shadow_buffer(), write only
     // its real win32k destination rect and occluding windows into HdrMeta, and copy dwmcore's BGRA8
     // plane unmodified. w10m-screen composites both planes in OpenGL ES 3.0 with zero CPU PQ math.

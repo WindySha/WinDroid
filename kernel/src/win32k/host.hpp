@@ -25,6 +25,7 @@ struct Rect;
 bool flip(const u8* pixels, u32 pitch, i32 w, i32 h, const std::vector<Rect>& parts, bool rgba, u32 count, u32 format = kFrameFormatBgra8);
 // Records a raw R10G10B10A2 BT.2020 PQ swap chain plane for zero-CPU GPU two-plane compositing in w10m-screen.
 void flip_hdr_direct(const u8* pixels, u32 pitch, i32 w, i32 h, u32 hdr_pid = 0);
+bool dwm_hdr_presented();  // gpu.cpp: true when dwm.exe's pntgpu presented true 10-bit BT.2020 PQ
 void flip_statistics(u64 at);  // for D3DKMTGetDeviceState
 
 // Sets up the screen and the desktop's own picture (view.cpp), before anything runs.

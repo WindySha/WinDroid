@@ -41,6 +41,8 @@ struct Header {
     // Appended at the end so pntd3d.dll's field offsets remain unchanged:
     u32 skip_self_test;      // kernel -> pntgpu: an earlier pntgpu in this session already passed draws_and_shares()
     u32 use_copy;            // bidirectional: 1 if VK_KHR_external_memory_fd was not usable
+    u32 hdr_enable;          // kernel -> pntgpu: 1 for dwm.exe when HDR10 output is enabled
+    volatile u32 hdr_presented;  // pntgpu -> kernel: 1 when the last Present wrote R10G10B10A2 BT.2020 PQ into c.to
 };
 // Direct3D 11.0 has these and some phones' GPUs do not. A program that is exempt gets the driver all the same; when it
 // makes a shader (or a query) that needs one of them, that fails, and WARP takes over for the rest of the session.

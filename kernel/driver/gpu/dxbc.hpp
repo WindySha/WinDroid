@@ -39,13 +39,14 @@ struct Key {
     u8 large[16] = {};          // the DXGI formats of the typed buffers in the first slots that have more elements than a texel buffer may have
     bool link_all = false;      // the next stage is not the rasterizer: it reads system values as plain registers
     bool dual_source = false;   // pixel shader: o1 is the second source of target 0's blending
+    u8 sdr_to_pq = 0;           // pixel shader: 1 to convert premultiplied sRGB o0.rgb -> BT.2020 PQ (203 nits)
     u8 patch = 0;               // hull shader: control points that come in
     u32 pass = 0;               // hull shader: the registers that come in, for one that only passes its control points on
     std::vector<StreamOut> so;
     u32 so_stride[4] = {};
     u32 so_id = 0;              // which declaration that is
     bool operator==(const Key& o) const {
-        if (alpha_red != o.alpha_red || alpha_uavs != o.alpha_uavs || link_all != o.link_all || dual_source != o.dual_source || patch != o.patch || pass != o.pass || so_id != o.so_id) return false;
+        if (alpha_red != o.alpha_red || alpha_uavs != o.alpha_uavs || link_all != o.link_all || dual_source != o.dual_source || sdr_to_pq != o.sdr_to_pq || patch != o.patch || pass != o.pass || so_id != o.so_id) return false;
         for (int i = 0; i < 32; ++i) if (in[i] != o.in[i]) return false;
         for (int i = 0; i < 8; ++i) if (out[i] != o.out[i]) return false;
         for (int i = 0; i < 16; ++i) if (large[i] != o.large[i]) return false;
