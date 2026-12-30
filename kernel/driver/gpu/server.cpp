@@ -2193,6 +2193,10 @@ void promote_hdr(Image& im) {
         b.image = im.hdr_fp16;
         b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         vkCmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        VkClearColorValue black{{0.f, 0.f, 0.f, 1.f}};
+        VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(g_cmd, im.hdr_fp16, VK_IMAGE_LAYOUT_GENERAL, &black, 1, &all);
+        barrier();
     }
     // 2. Output 10-bit PQ target encoded from hdr_fp16 right before Present copies to c.to.
     {
@@ -2461,7 +2465,14 @@ void run(const Command* c) {
         flush_clears();
         if (auto im = g_images[id]) {
             g_images[id] = nullptr;
+            if (im->hdr_fp16_view && g_hdr_enc.bound == im->hdr_fp16_view) g_hdr_enc.bound = {};
             later([im] {
+                if (im->hdr_view) vkDestroyImageView(g_dev, im->hdr_view, nullptr);
+                if (im->hdr_image) vkDestroyImage(g_dev, im->hdr_image, nullptr);
+                if (im->hdr_memory.block != ~0u) give_memory(im->hdr_memory);
+                if (im->hdr_fp16_view) vkDestroyImageView(g_dev, im->hdr_fp16_view, nullptr);
+                if (im->hdr_fp16) vkDestroyImage(g_dev, im->hdr_fp16, nullptr);
+                if (im->hdr_fp16_memory.block != ~0u) give_memory(im->hdr_fp16_memory);
                 vkDestroyImage(g_dev, im->image, nullptr);
                 give_memory(im->memory);
             });

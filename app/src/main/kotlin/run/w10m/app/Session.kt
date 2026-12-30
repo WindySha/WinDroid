@@ -367,7 +367,6 @@ class Session private constructor(private val context: Context) : Link.Listener 
         val socket = "w10m.${android.os.Process.myPid()}.${System.nanoTime()}"
         val useHdr = windows.hdr && supportsHdr10(context, null)
         hdrActive = useHdr
-        become(State.Starting)
         val p = try {
             windows.startKernel(socket, WIDTH, HEIGHT, targetRefreshRate(), useHdr)
         } catch (e: java.io.IOException) {
@@ -480,6 +479,10 @@ class Session private constructor(private val context: Context) : Link.Listener 
     // have their own progress pages. A confirmation must still refer to the same session.
     var showFarewell = false
         private set
+
+    fun restart() {
+        if (on) whenOff(::start) else start()
+    }
 
     fun confirmPower(current: Link, restart: Boolean): Boolean {
         if (link !== current || state != State.Running || goesOn || restart && settingUp) return false
