@@ -100,8 +100,20 @@ void wake_shared() {
             for (auto& x : *w->objects) shared |= x->shared();
         if (shared) wake(*w);
     }
-    wait_cv().notify_all();
     if (async_shared()) async_cv().notify_all();
+    bump_wakeups();
+}
+
+void wake_shared_ports() {
+    for (Waiter* w = g_waiters; w; w = w->next) {
+        if (w->woken || !w->objects) continue;
+        for (auto& x : *w->objects)
+            if (x->type == ObjType::Port) {
+                wake(*w);
+                break;
+            }
+    }
+    if (async_port()) async_cv().notify_all();
     bump_wakeups();
 }
 
@@ -114,7 +126,7 @@ void wake_object(Object& o) {
                 break;
             }
     }
-    if (o.watched || o.cell) async_cv().notify_all();
+    if (o.watched || (o.cell && async_shared())) async_cv().notify_all();
     bump_wakeups();
 }
 

@@ -47,14 +47,14 @@ static void now(u32 code, void* in, u32 length) {
 static const char* network(void) {
     static HANDLE nic[2];
     static const char* const said[] = {"both adapters", "Wi-Fi", "the cable", "none"};
-    u32 oid = 0x10114, status[2] = {7, 7}, bytes = 0;
+    u32 oid = 0x10114, status[2][3] = {{0}}, bytes = 0;  // {OID, length, value}
     if (!nic[0]) {
         nic[0] = CreateFileW(L"\\\\.\\GLOBALROOT\\Device\\{504E5400-0000-4000-8000-0000574C414E}", 0, 3, 0, 3, 0, 0);
         nic[1] = CreateFileW(L"\\\\.\\GLOBALROOT\\Device\\{504E5400-0000-4000-8000-000057495245}", 0, 3, 0, 3, 0, 0);
     }
     for (int i = 0; i < 2; ++i)
-        if (!DeviceIoControl(nic[i], 0x17000E, &oid, 4, &status[i], 4, &bytes, 0)) return "unknown";
-    return said[(status[0] != 0) * 2 + (status[1] != 0)];
+        if (!DeviceIoControl(nic[i], 0x17000E, &oid, 4, status[i], 12, &bytes, 0)) return "unknown";
+    return said[(status[0][2] != 0) * 2 + (status[1][2] != 0)];
 }
 
 // What the adapter says until it is silent for a while: which messages, and why a network was left or a request failed.

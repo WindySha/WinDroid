@@ -263,7 +263,8 @@ NTSYS(NtGdiDdDDISetSyncRefreshCountWaitTarget) {
     }
     {
         std::lock_guard lk(k.mu);
-        k.target = *gp<u32>(p + 0xC);
+        const u32 req = *gp<u32>(p + 0xC);
+        k.target = req ? req : refresh_at(interrupt_time_100ns()) + 1;
         k.targets = k.waited_for = true;
     }
     k.cv.notify_one();

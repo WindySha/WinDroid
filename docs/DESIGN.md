@@ -130,8 +130,11 @@ ring does not move;
 the default layout is Microsoft's and is not changed; the user can change it with a long press on the tile. Lowering the
 resolution cannot be used for speed: the packages only have interface resources for 1440x2560.
 
-The screen is fixed at 1440×2560: the image has shell resources for this one resolution only, and with another size the shell
-fails to load (measured: 1080×2400 gives 0xE0554958).
+The screen defaults to 1440×2560: the image has shell resources for this one resolution only, and without fallback another size
+fails to load (measured: 1080×2400 gives 0xE0554958). An opt-in native device resolution setting is also available: when enabled,
+`kernel/src/fs.cpp` (`resolve_nt_path`) falls back from missing `<Name><W>x<H>.dll` / `<W>x<H>/` lookups to `1440x2560` without
+modifying Windows files on disk (measured on Galaxy S25 Edge, SM-S937B, Android 17 at 1440×3120). It does so only in `C:\Windows` and
+`C:\Programs` and only for who reads: a missing file of the user's stays missing (`kernel/tests/src/sizes.c`).
 The app scales the picture in proportion and shows it centred with black around it; touch coordinates are converted with the same
 ratio.
 

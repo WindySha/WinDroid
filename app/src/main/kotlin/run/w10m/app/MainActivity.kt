@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var session: Session
     private lateinit var updater: AppUpdater
     private lateinit var screen: Screen
+    private lateinit var viewport: FrameLayout
     private lateinit var root: FrameLayout
     private lateinit var panel: Panel
 
@@ -56,9 +57,12 @@ class MainActivity : Activity() {
         updater.onAppStart()
 
         screen = Screen(this)
+        viewport = FrameLayout(this).apply {
+            addView(screen, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        }
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            addView(screen, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(viewport, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             setOnApplyWindowInsetsListener { _, insets ->
                 bars = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
                 placeMenu()
@@ -77,6 +81,7 @@ class MainActivity : Activity() {
             if (yes) applyDisplayColorMode()
             // The page before this one can lose its surface after this one has got its own; Windows would stop drawing.
             if (session.page === this) session.seen(yes)
+            updateSensors()
         }
         screen.onTouch = { ms, fingers ->
             if (session.state == Session.State.Running) session.link?.touch(ms, fingers)
@@ -86,7 +91,10 @@ class MainActivity : Activity() {
             if (session.windows.showFps) countHudFrame()
         }
         session.frame?.let { screen.show(it) }
-        session.onState = ::show
+        session.onState = {
+            show(it)
+            updateSensors()
+        }
         session.onNewColors = { show(session.state) }
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         session.onSoundHint = { h ->
@@ -96,6 +104,7 @@ class MainActivity : Activity() {
             }
             runOnUiThread { Toast.makeText(this, text, Toast.LENGTH_LONG).show() }
         }
+        root.viewTreeObserver.addOnWindowFocusChangeListener { updateSensors() }
         session.camera.onAsk = ::askForCamera
         session.microphone.onAsk = ::askForMicrophone
         session.wifi.onAsk = ::askForNames
@@ -149,10 +158,12 @@ class MainActivity : Activity() {
     private fun placeMenu() {
         val windows = session.state == Session.State.Running
         val onBlack = black.visibility == View.VISIBLE
-        val free = (root.height - screen.height) / 2
+        val top = if (session.belowBars) bars else 0
+        if (viewport.paddingTop != top) viewport.setPadding(0, top, 0, 0)
+        val free = (root.height - top - screen.height) / 2
         val beside = free >= look.epx(40)
         // Below the camera, if that is in the corner's height and there is room.
-        val menuY = (if (!windows) bars else if (beside) maxOf((free - look.epx(48)) / 2, minOf(bars, free - look.epx(48))) else 0).toFloat()
+        val menuY = (if (!windows) bars else top + (if (beside) maxOf((free - look.epx(48)) / 2, minOf(bars - top, free - look.epx(48))) else 0)).toFloat()
         menu.translationY = menuY
         fpsBadge.translationY = menuY
         // It is white on black there, whatever Windows' colours are: what is beside Windows' screen is black.
@@ -183,6 +194,7 @@ class MainActivity : Activity() {
         super.onPause()
         resumed = false
         updater.onActivityPaused(this)
+        updateSensors()
     }
 
     override fun onResume() {
@@ -197,6 +209,13 @@ class MainActivity : Activity() {
         askForMicrophone()
         askForNames()
         updater.onActivityResumed(this)
+        updateSensors()
+    }
+
+    /** Readings go to Windows only while this page shows it and has the focus. */
+    private fun updateSensors() {
+        if (session.page !== this) return
+        session.sensors.foreground(resumed && hasWindowFocus() && surfaceReady && session.state == Session.State.Running)
     }
 
     private fun updateFpsHud() {
@@ -387,6 +406,7 @@ class MainActivity : Activity() {
             session.page = null
             session.onState = {}
             session.onNewColors = {}
+            session.sensors.foreground(false)
             session.onSoundHint = {}
             session.camera.onAsk = {}
             session.microphone.onAsk = {}
@@ -420,6 +440,7 @@ class MainActivity : Activity() {
         if (!fullscreen) panel.show(s)
         menu.visibility = if (closing) View.GONE else View.VISIBLE
         Look.dress(this, light = look.colors.light && !fullscreen)
+        if (fullscreen || s == Session.State.Starting) screen.setResolution(session.sessionWidth, session.sessionHeight)
         window.insetsController?.apply { if (fullscreen) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars()) }
         applyDisplayColorMode()
         placeMenu()

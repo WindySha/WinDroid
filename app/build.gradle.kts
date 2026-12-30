@@ -9,9 +9,9 @@ plugins {
 val top: File = rootDir.parentFile
 providers.gradleProperty("w10m.build").orNull?.let { layout.buildDirectory = top.resolve(it) }
 
-val appVersion = providers.gradleProperty("w10m.versionName").getOrElse("0.7.10-beta3")
+val appVersion = providers.gradleProperty("w10m.versionName").getOrElse("0.7.10-beta4")
 // A release has a higher one than its betas, or the app would not offer it to those who have a beta.
-val appVersionCode = providers.gradleProperty("w10m.versionCode").map(String::toInt).getOrElse(23)
+val appVersionCode = providers.gradleProperty("w10m.versionCode").map(String::toInt).getOrElse(24)
 // GitHub Release hosting the matching windows.w10p image and app self-updates for this APK.
 // Bump w10m.imageTag (or the default below) when a release ships a new windows.w10p;
 // keep it pinned to the previous tag for APK/kernel/overlay-only updates so users do not re-download unchanged images.

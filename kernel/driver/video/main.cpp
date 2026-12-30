@@ -1,103 +1,21 @@
-// pntvideo.dll, our decoder for H.264: a transform of Media Foundation that has the phone decode (driver/common/video.hpp).
-// The kernel registers it as the one to be preferred (src/nt/video.cpp), so that Photos, Movies & TV, the small pictures of
-// Explorer and every program that plays through Media Foundation come here, in the process of the program.
+// pntvideo.dll: H.264 for Media Foundation by the phone (driver/common/video.hpp). This file has the decoder and what a DLL with
+// classes needs; encoder.cpp has the encoder. The kernel registers both as those to be preferred (src/nt/video.cpp), so that
+// Photos, Movies & TV, the small pictures of Explorer, Camera's videos and every other program that uses Media Foundation come here,
+// in the process of the program.
 //
-// It looks synchronous from outside: ProcessOutput waits as long as the phone's decoder has not taken what it was given, and
+// The decoder looks synchronous from outside: ProcessOutput waits as long as the phone's has not taken what it was given, and
 // says that more is needed as soon as it has.
 #define INITGUID
-#include <windows.h>
-
-#include <mfapi.h>
-#include <mferror.h>
-#include <mfidl.h>
-#include <mftransform.h>
-#include <objbase.h>
-
-#include <stdarg.h>
-#include <stdio.h>
+#include "shared.hpp"
 
 #include <initializer_list>
 
-#include "../common/video.hpp"
-
-extern "C" __declspec(dllimport) long NtDisplayString(void*);
-
 namespace {
 
-using video::Feed, video::Film, video::Kind, video::Picture, video::Seat, video::State, video::Wish;
-
-constexpr CLSID kDecoder = {0xB7E2C95A, 0x4D18, 0x4F63, {0x9A, 0x7E, 0x0C, 0x51, 0xD8, 0x3F, 0x6B, 0x24}};
-constexpr IID kUnknown = {0, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}}, kClassFactory = {1, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}};
-constexpr IID kTransform = {0xBF94C121, 0x5B05, 0x4E6F, {0x80, 0x00, 0xBA, 0x59, 0x89, 0x61, 0x41, 0x4D}};
+constexpr CLSID kDecoder = {0xB7E2C95A, 0x4D18, 0x4F63, {0x9A, 0x7E, 0x0C, 0x51, 0xD8, 0x3F, 0x6B, 0x24}}, kEncoder = {0x5C0F8D3E, 0x91B6, 0x4A27, {0x8E, 0x4D, 0x7A, 0x2B, 0x16, 0xC9, 0xF0, 0x53}};
 constexpr IID kQualityAdvise = {0xEC15E2E9, 0xE36B, 0x4F7C, {0x87, 0x58, 0x77, 0xD4, 0x52, 0xEF, 0x4C, 0xE7}};
-constexpr IID k2DBuffer = {0x7DC9D5F9, 0x9ED9, 0x44EC, {0x9B, 0xBF, 0x06, 0x00, 0xBB, 0x58, 0x9F, 0xBB}};
-constexpr ULONGLONG kPatience = 10000;  // ms without anything from the phone
 
-LONG g_objects;  // that exist
-
-void say(const char* f, ...) {  // into the kernel's log
-    char s[200];
-    va_list a;
-    va_start(a, f);
-    const int n = vsnprintf(s, sizeof s, f, a);
-    va_end(a);
-    WCHAR w[sizeof s];
-    USHORT i = 0;
-    for (; i < n && s[i]; ++i) w[i] = WCHAR(s[i]);
-    struct { USHORT size, room; WCHAR* text; } text = {USHORT(i * 2), USHORT(i * 2), w};
-    NtDisplayString(&text);
-}
-
-template <typename T>
-class Ref {
-public:
-    Ref() = default;
-    ~Ref() { reset(); }
-    Ref(const Ref&) = delete;
-    Ref& operator=(const Ref&) = delete;
-    void reset() { if (p_) p_->Release(), p_ = nullptr; }
-    T** out() { return reset(), &p_; }
-    void hold(T* p) { if (p) p->AddRef(); reset(); p_ = p; }
-    T* get() const { return p_; }
-    T* operator->() const { return p_; }
-    explicit operator bool() const { return p_; }
-private:
-    T* p_ = nullptr;
-};
-
-struct Lock {
-    explicit Lock(SRWLOCK& l) : l_(l) { AcquireSRWLockExclusive(&l_); }
-    ~Lock() { ReleaseSRWLockExclusive(&l_); }
-    SRWLOCK& l_;
-};
-
-// ---- the kernel's device ---------------------------------------------------------------------
-
-class Phone {
-public:
-    ~Phone() { if (device_ != INVALID_HANDLE_VALUE) CloseHandle(device_); }
-    HRESULT start(Wish w, Film& f) {
-        if (device_ == INVALID_HANDLE_VALUE)
-            device_ = CreateFileW(L"\\\\.\\PntVideo", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (device_ == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
-        return ask(video::kStart, &w, sizeof w, &f, sizeof f);
-    }
-    HRESULT feed(const Feed& f) const { return ask(video::kFeed, &f, sizeof f); }
-    void wait(UINT32 seen) const { ask(video::kWait, &seen, sizeof seen); }
-    void take(UINT64 number) const { ask(video::kTake, &number, sizeof number); }
-    void flush() const { ask(video::kFlush); }
-    void make_small() const { ask(video::kSmall); }
-    void stop() const { ask(video::kStop); }
-private:
-    HRESULT ask(uint32_t what, const void* in = nullptr, DWORD in_size = 0, void* out = nullptr, DWORD out_size = 0) const {
-        DWORD n = 0;
-        if (DeviceIoControl(device_, what, const_cast<void*>(in), in_size, out, out_size, &n, nullptr)) return S_OK;
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-    HANDLE device_ = INVALID_HANDLE_VALUE;
-};
-
-// ---- the transform ---------------------------------------------------------------------------
+// ---- the decoder -----------------------------------------------------------------------------
 
 struct IQualityAdvise : IUnknown {  // IMFQualityAdvise, which zig's headers do not have
     virtual HRESULT STDMETHODCALLTYPE SetDropMode(MF_QUALITY_DROP_MODE) = 0;
@@ -192,9 +110,7 @@ public:
         }
         UINT32 width = 0, height = 0;
         if (!is(t, MFVideoFormat_H264) || !size_of(t, width, height)) return MF_E_INVALIDMEDIATYPE;
-        if (width < 16 || height < 16 || width > video::kMostSide || height > video::kMostSide || width % 2 || height % 2 ||
-            UINT64(width) * height * 3 / 2 > video::kMostPlace)
-            return MF_E_INVALIDMEDIATYPE;
+        if (!fits(width, height)) return MF_E_INVALIDMEDIATYPE;
         if (flags & MFT_SET_TYPE_TEST_ONLY) return S_OK;
         end();
         in_.hold(t);
@@ -268,7 +184,7 @@ public:
         if (FAILED(s->GetSampleDuration(&t.lasts)) || t.lasts <= 0) t.lasts = usual_;
         if (bytes) hr = feed(Kind::Data, data, bytes, t.at);
         buffer->Unlock();
-        if (SUCCEEDED(hr) && bytes) times_[fed_++ % ARRAYSIZE(times_)] = last_ = t;
+        if (SUCCEEDED(hr) && bytes) times_.add(last_ = t);
         return hr;
     }
     HRESULT STDMETHODCALLTYPE ProcessOutput(DWORD, DWORD count, MFT_OUTPUT_DATA_BUFFER* o, DWORD* status) override {
@@ -353,20 +269,7 @@ private:
     static constexpr UINT32 kModes = 6;     // MF_DROP_MODE_NONE to _5
     // For each mode the least time from one picture to the next, in 100 ns: 15 in a second, 10, 7.5, 5, 4, 3.
     static constexpr LONGLONG kLeast[kModes + 1] = {0, 666667, 1000000, 1333333, 2000000, 2500000, 3333333};
-    struct Time {
-        LONGLONG at, lasts;
-    };
 
-    static bool is(IMFMediaType* t, const GUID& format) {
-        GUID major, sub;
-        return SUCCEEDED(t->GetGUID(MF_MT_MAJOR_TYPE, &major)) && IsEqualGUID(major, MFMediaType_Video) && SUCCEEDED(t->GetGUID(MF_MT_SUBTYPE, &sub)) && IsEqualGUID(sub, format);
-    }
-    static bool size_of(IMFMediaType* t, UINT32& width, UINT32& height) {
-        UINT64 size = 0;
-        if (FAILED(t->GetUINT64(MF_MT_FRAME_SIZE, &size))) return false;
-        width = UINT32(size >> 32), height = UINT32(size);
-        return true;
-    }
     HRESULT current(DWORD id, const Ref<IMFMediaType>& t, IMFMediaType** out) {
         if (!out) return E_POINTER;
         *out = nullptr;
@@ -442,14 +345,14 @@ private:
     HRESULT begin() {
         if (seat_) return seat_->state == State::Failed ? fail("the phone cannot decode this film") : S_OK;
         Film f = {};
-        const HRESULT hr = phone_.start({film_width_, film_height_}, f);
+        const HRESULT hr = phone_.start({film_width_, film_height_, {}}, f);
         if (FAILED(hr)) return say("[video] a film of %u x %u does not start: %08x", film_width_, film_height_, UINT32(hr)), hr;
         seat_ = reinterpret_cast<const Seat*>(f.memory), film_ = f.film;
         const bool slow = played_ && !f.gpu;
         careful_ = slow, patience_ = 3000, eased_ = 0;
         if (slow && is_large()) small_ = true;
         if (small_) phone_.make_small();
-        epoch_ = seat_->epoch, taken_ = 0, fed_ = 0, last_ = {}, headed_ = draining_ = false, begun_ = 0;
+        epoch_ = seat_->epoch, taken_ = 0, last_ = {}, headed_ = draining_ = false, begun_ = 0;
         UINT64 rate = 0, lasts = 0;
         usual_ = SUCCEEDED(in_->GetUINT64(MF_MT_FRAME_RATE, &rate)) && SUCCEEDED(MFFrameRateToAverageTimePerFrame(UINT32(rate >> 32), UINT32(rate), &lasts)) && lasts
                      ? LONGLONG(lasts) : 333333;
@@ -506,10 +409,7 @@ private:
             if (room < bytes()) return MF_E_BUFFERTOOSMALL;
             buffer->SetCurrentLength(bytes());
         }
-        // The phone counts in microseconds, and cuts off what is less.
-        Time t = {LONGLONG(p.time), usual_};
-        for (const Time& k : times_)
-            if (k.lasts && k.at - LONGLONG(p.time) >= 0 && k.at - LONGLONG(p.time) < 10) t = k;
+        const Time t = times_.of(LONGLONG(p.time), usual_);
         to->SetSampleTime(t.at);
         to->SetSampleDuration(t.lasts);
         return to->SetUINT32(MFSampleExtension_CleanPoint, TRUE);
@@ -524,7 +424,7 @@ private:
     Phone phone_;
     const Seat* seat_ = nullptr;
     UINT32 film_ = 0, epoch_ = 0;
-    UINT64 taken_ = 0, fed_ = 0;
+    UINT64 taken_ = 0;
     MF_QUALITY_LEVEL quality_ = MF_QUALITY_NORMAL;
     bool played_ = false;                    // and not only read: a player asks how the quality can be changed
     bool small_ = false;                     // the pictures are to be
@@ -535,12 +435,21 @@ private:
     ULONGLONG handed_when_ = 0, calm_ = 0, eased_ = 0, patience_ = 3000;  // ms
     bool headed_ = false;                    // the phone has the parameter sets
     bool draining_ = false, ended_ = false;  // the rest is wanted; the phone knows
-    Time times_[64] = {}, last_ = {};        // of the pieces
+    Times times_;                            // of the pieces
+    Time last_ = {};
     LONGLONG usual_ = 333333;                // how long a picture is to be seen if the file does not say it
 };
 
+IUnknown* make_decoder() {
+    auto* d = new Decoder;
+    if (SUCCEEDED(d->init())) return static_cast<IMFTransform*>(d);
+    d->Release();
+    return nullptr;
+}
+
 class Factory final : public IClassFactory {
 public:
+    explicit constexpr Factory(IUnknown* (*make)()) : make_(make) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
         if (!out) return E_POINTER;
         if (!IsEqualIID(id, kUnknown) && !IsEqualIID(id, kClassFactory)) return *out = nullptr, E_NOINTERFACE;
@@ -553,19 +462,23 @@ public:
         if (!out) return E_POINTER;
         *out = nullptr;
         if (outer) return CLASS_E_NOAGGREGATION;
-        auto* d = new Decoder;
-        HRESULT hr = d->init();
-        if (SUCCEEDED(hr)) hr = d->QueryInterface(id, out);
-        d->Release();
+        IUnknown* one = make_();
+        if (!one) return E_OUTOFMEMORY;
+        const HRESULT hr = one->QueryInterface(id, out);
+        one->Release();
         return hr;
     }
     HRESULT STDMETHODCALLTYPE LockServer(BOOL lock) override { return lock ? InterlockedIncrement(&g_objects) : InterlockedDecrement(&g_objects), S_OK; }
-} g_factory;
+private:
+    IUnknown* (*make_)();
+};
+Factory g_decoders(make_decoder), g_encoders(make_encoder);
 
 }  // namespace
 
 extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID id, void** out) {
     if (out) *out = nullptr;
-    return IsEqualCLSID(c, kDecoder) ? g_factory.QueryInterface(id, out) : CLASS_E_CLASSNOTAVAILABLE;
+    if (IsEqualCLSID(c, kDecoder)) return g_decoders.QueryInterface(id, out);
+    return IsEqualCLSID(c, kEncoder) ? g_encoders.QueryInterface(id, out) : CLASS_E_CLASSNOTAVAILABLE;
 }
 extern "C" HRESULT WINAPI DllCanUnloadNow() { return g_objects ? S_FALSE : S_OK; }

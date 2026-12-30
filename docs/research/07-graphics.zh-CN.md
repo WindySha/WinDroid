@@ -221,6 +221,8 @@ App 重新启动 Windows，内核不重建 dwm。结束之前日志里有一行 
 | 7 | 快速失败 0xE0464645，HRESULT 0x80070005 | 创建 Immersive Shell Broker 被拒绝，见下 | 新盘上没有再出现 |
 
 【观察】屏幕为 1080x2400 时，UIX 即使有 HWRPanel.dll 也抛 0xE0554958；1440x2560 时继续。镜像只有 1440x2560 的资源。
+【观察，2026-12-30】启用可选的原生分辨率开关并在 `kernel/src/fs.cpp`（`resolve_nt_path`）中加入回退，将缺失的 `<Name><W>x<H>.dll` 和
+`<W>x<H>/` 目录映射到 `1440x2560`（不修改磁盘上的系统文件）后，Galaxy S25 Edge（`SM-S937B`，Android 17）可以 `1440x3120` 原生分辨率正常进入开始屏幕（“关于”页显示 `1440x3120`）。
 
 **5（FingerKB）**【观察】：`sub_305f60` 遍历“已打开的语言”列表 `{个数, id[]}`（id 低 16 位是语言，位 20–23 是序号），
 读 `HKLM\Software\Microsoft\Input\Locales\loc_%04x\InputMethods\%d` 的 Image、StackId、StackIndex、Label；结果为空时故意写地址 0

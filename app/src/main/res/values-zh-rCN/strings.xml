@@ -39,6 +39,11 @@
     <string name="compiling_hint">正在将 32 位系统库和应用预编译为 ARM64 以加速启动。可以离开应用，编译会在后台继续。</string>
     <string name="compiling_preparing">正在准备 AOT 编译器…</string>
     <string name="compiling_done">优化完成，正在启动 Windows…</string>
+    <string name="aot_skip">跳过</string>
+    <string name="aot_skip_title">跳过编译系统库？</string>
+    <string name="aot_skip_message">如果跳过预编译，32 位应用将使用 JIT 而不是 AOT 运行，并且自动编译开关（含启动时及新安装应用的后台编译）也会关闭。\n\n你随时可以在“设置”中重新开启或手动编译 32 位系统库。</string>
+    <string name="aot_skip_yes">是，跳过</string>
+    <string name="aot_skip_no">否，继续编译</string>
     <string name="setting_up">Windows 正在进行首次设置</string>
     <string name="setting_up_hint">请不要在这时结束应用。需要几分钟，只有这一次。</string>
     <string name="starting">正在启动 Windows</string>
@@ -72,6 +77,9 @@
     <string name="aot_confirm_title">重新预编译 32 位系统库？</string>
     <string name="aot_confirm_message">将重启 Windows、清空现有缓存并从头重新编译所有 32 位 DLL/EXE 文件。需要几分钟和最多 15 GB 存储空间。</string>
     <string name="aot_confirm_action">立即编译</string>
+    <string name="sensors">传感器</string>
+    <string name="share_sensors">与 Windows 共享手机传感器</string>
+    <string name="share_sensors_about">Windows 在前台并获得焦点时，应用可按需读取运动、方向、光线、气压和距离传感器。开启后需重启 Windows。关闭后立即停止共享。</string>
     <string name="verbose_log">详细内核日志</string>
     <string name="verbose_log_about">输出详细日志（会降低性能，下次启动时生效）</string>
     <string name="turn_off">关机</string>
@@ -346,8 +354,29 @@
     <string name="installer_unknown_package">不支持的文件类型，请选择 .appx、.appxbundle、.msix、.msixbundle、.xap、.cer 或 .zip 文件。</string>
     <string name="installer_dep_badge">依赖</string>
     <string name="installer_cert_badge">证书</string>
-    <string name="hdr_restart_title">重新启动 Windows？</string>
     <string name="hdr_restart_message">HDR 显示设置将在下次启动 Windows 时生效。</string>
-    <string name="hdr_restart_now">立即重启</string>
-    <string name="hdr_restart_later">稍后</string>
+
+    <!-- Display Resolution & Cutout -->
+    <string name="settings_display">显示</string>
+    <string name="display_resolution_default">下次启动：%1$d × %2$d（默认 16:9）</string>
+    <string name="display_resolution_native">下次启动：%1$d × %2$d（原生分辨率）</string>
+    <string name="native_resolution">使用设备原生分辨率</string>
+    <string name="native_resolution_about">实验性功能。Windows 10 Mobile 专为 16:9（1440×2560）设计，使用原生比例可能会导致开始屏幕或系统界面缩放及布局异常。下次启动时生效。</string>
+    <string name="extend_cutout">延伸至状态栏与挖孔区域</string>
+    <string name="extend_cutout_about">仅在使用原生分辨率时有效。关闭时（默认），Windows 显示在状态栏和挖孔下方；开启时，Windows 使用整个屏幕高度，部分内容可能被摄像头遮挡。</string>
+    <string name="display_restart_message">新分辨率将在下次启动 Windows 时生效。</string>
+
+    <!-- Host CPU & OS architecture -->
+    <string name="settings_arch">CPU 与系统架构</string>
+    <string name="arch_cpu_label">处理器</string>
+    <string name="arch_cores">%1$d 核</string>
+    <string name="arch_os_label">系统与内核</string>
+    <string name="arch_abi64_label">64 位 ABI</string>
+    <string name="arch_abi32_label">32 位 ABI</string>
+    <string name="arch_none_64_only">无（仅支持 64 位）</string>
+    <string name="arch_none">无</string>
+    <string name="arch_wow32_label">Windows 32 位引擎</string>
+    <string name="arch_wow32_value">AOT 缓存 + dynarmic JIT</string>
+    <string name="arch_wow32_note_64only">当前设备仅支持 64 位（无原生 ARM32 ABI），32 位 Windows 应用通过 AOT 预编译与 dynarmic JIT 回退运行。</string>
+    <string name="arch_wow32_note_dual">Android 报告支持 32 位 ABI（%1$s），但 Linux ARM64 无法在同一 64 位 WoW64 进程内切换至 AArch32，因此 32 位 Windows 应用仍需使用 AOT 预编译与 dynarmic JIT。</string>
 </resources>

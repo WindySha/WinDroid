@@ -10,6 +10,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.net.ConnectivityManager
@@ -19,10 +20,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.system.Os
 import android.text.TextUtils
 import android.text.format.DateUtils
 import android.text.format.Formatter
-import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -78,6 +79,7 @@ class SettingsActivity : Activity() {
     private var network: DefaultNetwork? = null
     private lateinit var graphics: View
     private lateinit var refreshValue: TextView
+    private lateinit var resolutionValue: TextView
     private lateinit var aotSummary: TextView
     private lateinit var aotButton: Button
 
@@ -166,6 +168,12 @@ class SettingsActivity : Activity() {
 
     /** The page that the activity was opened for. */
     private fun asked() = if (intent.getStringExtra(PAGE) == LOGS) Page.LOGS else Page.LIST
+
+    /** A new size of the display does not always make the page again. */
+    override fun onConfigurationChanged(new: Configuration) {
+        super.onConfigurationChanged(new)
+        updateResolutionLabel()
+    }
 
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
@@ -354,6 +362,7 @@ class SettingsActivity : Activity() {
         restart = look.button(R.string.restart) { askPower(restart = true) }
         power = look.button()
         refreshValue = look.text(13f, look.soft)
+        resolutionValue = look.text(13f, look.soft)
         aotSummary = look.text(13f, look.soft)
         aotButton = look.button(R.string.aot_precompile) { askRebuildAot() }
         return page(Page.SYSTEM, systemBusy) {
@@ -379,6 +388,22 @@ class SettingsActivity : Activity() {
                 toggle(R.string.show_fps, R.string.show_fps_about, session.windows.showFps) { session.windows.showFps = it }
             }
             addView(graphics)
+            heading(R.string.settings_display)
+            addView(resolutionValue, look.full(8))
+            toggle(R.string.native_resolution, R.string.native_resolution_about, session.windows.nativeResolution) { on ->
+                if (session.windows.nativeResolution != on) {
+                    session.windows.nativeResolution = on
+                    updateResolutionLabel()
+                    askRestartForDisplay()
+                }
+            }
+            toggle(R.string.extend_cutout, R.string.extend_cutout_about, session.windows.extendIntoCutout) { on ->
+                if (session.windows.extendIntoCutout != on) {
+                    session.windows.extendIntoCutout = on
+                    updateResolutionLabel()
+                    askRestartForDisplay()
+                }
+            }
             if (supportsHdr10(this@SettingsActivity, display)) {
                 toggle(R.string.hdr_display, R.string.hdr_display_about, session.windows.hdr) { on ->
                     if (session.windows.hdr != on) {
@@ -393,7 +418,53 @@ class SettingsActivity : Activity() {
             addView(aotSummary, look.full(4))
             addView(aotButton, look.own(10))
             toggle(R.string.verbose_log, R.string.verbose_log_about, session.windows.verboseLog) { session.windows.verboseLog = it }
+            heading(R.string.sensors)
+            toggle(R.string.share_sensors, R.string.share_sensors_about, session.windows.shareSensors) { on ->
+                session.windows.shareSensors = on
+                if (!on) session.sensors.end()
+            }
+            heading(R.string.settings_arch)
+            addArchitectureInfo(this)
         }
+    }
+
+    private fun addArchitectureInfo(parent: LinearLayout) {
+        val uname = runCatching { Os.uname() }.getOrNull()
+        val machine = uname?.machine ?: System.getProperty("os.arch").orEmpty()
+        val kernel = uname?.release?.substringBefore('-') ?: System.getProperty("os.version").orEmpty()
+        val soc = if (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL.isNotBlank() && Build.SOC_MODEL != Build.UNKNOWN) {
+            Build.SOC_MODEL
+        } else {
+            Build.HARDWARE
+        }
+        val cores = Runtime.getRuntime().availableProcessors()
+        val abi64 = Build.SUPPORTED_64_BIT_ABIS.joinToString(", ")
+        val abi32 = Build.SUPPORTED_32_BIT_ABIS.joinToString(", ")
+
+        val cpuSummary = listOf(soc, machine, getString(R.string.arch_cores, cores)).filter { it.isNotBlank() }.joinToString(" · ")
+        val osSummary = if (kernel.isNotBlank()) {
+            "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · Linux $kernel"
+        } else {
+            "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        }
+        val abi64Summary = abi64.ifBlank { getString(R.string.arch_none) }
+        val abi32Summary = abi32.ifBlank { getString(R.string.arch_none_64_only) }
+
+        for ((label, value) in listOf(
+            R.string.arch_cpu_label to cpuSummary,
+            R.string.arch_os_label to osSummary,
+            R.string.arch_abi64_label to abi64Summary,
+            R.string.arch_abi32_label to abi32Summary,
+            R.string.arch_wow32_label to getString(R.string.arch_wow32_value),
+        )) {
+            parent.addView(look.text(13f, look.soft).apply { text = line(label, value) }, look.full(6))
+        }
+        val note = if (abi32.isBlank()) {
+            getString(R.string.arch_wow32_note_64only)
+        } else {
+            getString(R.string.arch_wow32_note_dual, abi32)
+        }
+        parent.addView(look.text(13f, look.soft).apply { text = note }, look.full(10))
     }
 
     private fun showNetwork() {
@@ -525,19 +596,25 @@ class SettingsActivity : Activity() {
             .show()
     }
 
-    private fun askRestartForHdr() {
-        if (!session.on) return
-        Ask(
-            this,
-            getString(R.string.hdr_restart_title),
-            getString(R.string.hdr_restart_message),
-            R.string.hdr_restart_now,
-            R.string.hdr_restart_later,
-        ) {
-            session.restart()
-            openWindows()
-        }.show()
+    private fun updateResolutionLabel() {
+        val (w, h) = session.targetResolution()
+        resolutionValue.text = if (session.windows.nativeResolution) {
+            getString(R.string.display_resolution_native, w, h)
+        } else {
+            getString(R.string.display_resolution_default, w, h)
+        }
     }
+
+    private fun askRestartForDisplay() {
+        val same = session.targetResolution() == session.sessionWidth to session.sessionHeight
+        if (session.state == Session.State.Running && !session.settingUp && !same) askPower(restart = true, why = getString(R.string.display_restart_message))
+    }
+
+    private fun askRestartForHdr() {
+        val same = session.windows.hdr == session.hdrActive
+        if (session.state == Session.State.Running && !session.settingUp && !same) askPower(restart = true, why = getString(R.string.hdr_restart_message))
+    }
+
     private fun updateAotSummary() {
         val info = session.windows.aotCacheInfo()
         aotSummary.text = if (info.moduleCount > 0) {
@@ -661,6 +738,7 @@ class SettingsActivity : Activity() {
         }
         graphics.showIf(w.gpuDriver())
         updateRefreshLabel()
+        updateResolutionLabel()
         updateAotSummary()
         showImage(s)
     }
@@ -803,7 +881,7 @@ class SettingsActivity : Activity() {
     /** What it means to stop Windows now. */
     private fun warning() = getString(if (session.settingUp) R.string.image_ask_setting_up else R.string.image_ask_running)
 
-    private fun askPower(restart: Boolean) {
+    private fun askPower(restart: Boolean, why: String? = null) {
         val current = session.link ?: return
         val message = when {
             restart -> R.string.restart_confirm
@@ -812,7 +890,7 @@ class SettingsActivity : Activity() {
         }
         Ask(
             this, getString(if (restart) R.string.restart_title else R.string.turn_off_title),
-            getString(message), if (restart) R.string.restart else R.string.turn_off,
+            listOfNotNull(why, getString(message)).joinToString("\n\n"), if (restart) R.string.restart else R.string.turn_off,
         ) {
             if (session.confirmPower(current, restart)) openWindows()
         }.show()

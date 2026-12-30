@@ -419,6 +419,7 @@ struct MemoryBlock {
     u64 size = 0;
 };
 std::vector<MemoryBlock> g_blocks;
+constexpr u64 kBlock = 64u << 20;
 
 Piece take_memory(const VkMemoryRequirements& r) {
     u32 t = memory_type(r.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
@@ -440,7 +441,7 @@ Piece take_memory(const VkMemoryRequirements& r) {
         if (pass) break;
         MemoryBlock m;
         m.type = t;
-        m.size = std::max<u64>(size, size > 16u << 20 ? size : 64u << 20);
+        m.size = std::max<u64>(size, size > 16u << 20 ? size : kBlock);
         VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, m.size, t};
         if (VkResult e = vkAllocateMemory(g_dev, &ma, nullptr, &m.memory)) die("out of memory", e);
         m.free.push_back({0, m.size});
@@ -460,8 +461,19 @@ void give_memory(const Piece& p) {
     if (it != m.free.begin())
         if (auto before = it - 1; before->first + before->second == it->first) before->second += it->second, m.free.erase(it);
     if (m.free.size() == 1 && m.free[0].second == m.size) {
-        vkFreeMemory(g_dev, m.memory, nullptr);
-        m = {};
+        // Keep one empty block per memory type warm so transient UI surfaces (e.g. Action Center)
+        // don't thrash vkAllocateMemory/vkFreeMemory on every open/close. Not the block of one large image: it would
+        // stay for as long as this process runs.
+        bool let_go = m.size > kBlock;
+        for (auto& o : g_blocks)
+            if (&o != &m && o.memory && o.type == m.type && o.free.size() == 1 && o.free[0].second == o.size) {
+                let_go = true;
+                break;
+            }
+        if (let_go) {
+            vkFreeMemory(g_dev, m.memory, nullptr);
+            m = {};
+        }
     }
 }
 

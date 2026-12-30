@@ -66,6 +66,7 @@ struct Waiter {
 // All of these with wait_mutex() held, after the change.
 void wake_waiters();          // everyone: when it is not known whom a change is for
 void wake_shared();           // who waits for something that other processes change too
+void wake_shared_ports();     // who waits specifically for an ALPC port
 void wake_object(Object& o);  // who waits for this object
 void wake_port(Object& port); // one thread that takes packets there, and who waits for the port itself
 void wake_alerted(Thread& t);
@@ -74,6 +75,7 @@ std::condition_variable& wait_cv();
 // The thread that watches timers, wait packets and worker factories.
 std::condition_variable& async_cv();
 bool async_shared();  // whether a wait packet waits for an object of other processes as well (nt/iocp.cpp)
+bool async_port();    // whether a wait packet waits for an ALPC port (nt/iocp.cpp)
 // For waits on objects and on something else at once: while one exists, every change of a
 // signal state also bumps the counter and wakes the futex on it.
 void signal_changed(Object& o);  // the same, for other processes as well if they have the object

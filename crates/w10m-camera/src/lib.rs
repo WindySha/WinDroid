@@ -4,7 +4,8 @@
 //! shares with it (`places`), from where our media source in the Windows program takes it. Nothing else is done with one.
 //!
 //! And the other way round for films: what Windows' programs want to see is decoded by Android (Films.kt), and `films` has that
-//! memory: the coded pieces come out of it, the pictures go in.
+//! memory: the coded pieces come out of it, the pictures go in. Films that they make are encoded (Recordings.kt), and there it is
+//! the pictures that come out and the pieces that go in.
 
 pub mod films;
 pub mod places;
@@ -15,7 +16,7 @@ pub mod planes;
 mod android {
     use super::films::{self, Films, Kind, Piece, Seat, State, Wake};
     use super::places::{Places, SIZE};
-    use super::planes::{Planes, Range};
+    use super::planes::{Planes, Range, Room};
     use std::ffi::{c_int, c_long, c_void};
     use std::ptr::{null, null_mut};
     use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
@@ -203,6 +204,7 @@ mod android {
                 Kind::Head => 0,
                 Kind::Data => 1,
                 Kind::End => 2,
+                Kind::Key => 3,
             },
         }
     }
@@ -271,6 +273,75 @@ mod android {
             s.put(epoch, time, width as u32, height as u32, |to| part.copy(to))
         };
         let Some(w) = done else { return 0 };
+        tell(w);
+        1
+    }
+    // ---- films that are being made ----------------------------------------------------------
+
+    /// `Reel.order(memory, seat, n): Int`: what is to be done, and how; `Order` in video.hpp.
+    #[no_mangle]
+    unsafe extern "system" fn Java_run_w10m_app_Reel_order(_: Env, _: *mut c_void, memory: i64, n: c_int, which: c_int) -> c_int {
+        if (0..films::ORDERS as c_int).contains(&which) { seat(memory, n).order(which as usize) as c_int } else { 0 }
+    }
+
+    /// `Reel.shot(memory, seat): Int`: 0 for a picture, 1 for one that a film is to be able to begin at, 2 for the end that
+    /// Windows wants; -1: there is none, -2: it cannot be one.
+    #[no_mangle]
+    unsafe extern "system" fn Java_run_w10m_app_Reel_shot(_: Env, _: *mut c_void, memory: i64, n: c_int) -> c_int {
+        match seat(memory, n).shot() {
+            Ok(None) => -1,
+            Err(()) => -2,
+            Ok(Some(s)) if s.picture.is_none() => 2,
+            Ok(Some(s)) => s.key as c_int,
+        }
+    }
+
+    #[no_mangle]
+    unsafe extern "system" fn Java_run_w10m_app_Reel_shotEpoch(_: Env, _: *mut c_void, memory: i64, n: c_int) -> c_int {
+        seat(memory, n).shot().ok().flatten().map_or(0, |s| s.epoch as c_int)
+    }
+
+    /// In microseconds.
+    #[no_mangle]
+    unsafe extern "system" fn Java_run_w10m_app_Reel_shotTime(_: Env, _: *mut c_void, memory: i64, n: c_int) -> i64 {
+        seat(memory, n).shot().ok().flatten().map_or(0, |s| s.time.div_euclid(10))
+    }
+
+    #[no_mangle]
+    unsafe extern "system" fn Java_run_w10m_app_Reel_shotDone(_: Env, _: *mut c_void, memory: i64, n: c_int) {
+        tell(seat(memory, n).shot_done());
+    }
+
+    /// `Reel.fill(memory, seat, y, u, v, row of y, row of u and v, step of u and v): Boolean`: the picture into an Image that can be
+    /// written. false if it does not have so much room.
+    #[no_mangle]
+    unsafe extern "system" fn Java_run_w10m_app_Reel_fill(
+        env: Env, _: *mut c_void, memory: i64, n: c_int, y: *mut c_void, u: *mut c_void, v: *mut c_void, y_row: c_int, uv_row: c_int, uv_step: c_int,
+    ) -> u8 {
+        let (Some(y), Some(u), Some(v)) = (buffer(env, y), buffer(env, u), buffer(env, v)) else { return 0 };
+        let Some((width, height, from)) = seat(memory, n).shot().ok().flatten().and_then(|s| s.picture) else { return 0 };
+        Room { y, u, v, y_row, uv_row, uv_step }.fill(width as usize, height as usize, from) as u8
+    }
+
+    /// `Reel.give(memory, seat, kind, epoch, us, buffer or null, from, bytes): Int`: a piece for Windows. 1, or 0 if there is no
+    /// room for it now, or -1 if there never is.
+    #[no_mangle]
+    unsafe extern "system" fn Java_run_w10m_app_Reel_give(
+        env: Env, _: *mut c_void, memory: i64, n: c_int, kind: c_int, epoch: c_int, us: i64, from: *mut c_void, at: c_int, bytes: c_int,
+    ) -> c_int {
+        let Some(kind) = [Kind::Head, Kind::Data, Kind::End, Kind::Key].get(kind as usize) else { return -1 };
+        let data = if bytes == 0 {
+            &[][..]
+        } else {
+            let Some((begin, room)) = buffer(env, from) else { return -1 };
+            let all = std::slice::from_raw_parts(begin as *const u8, room);
+            let Some(data) = all.get(at as usize..).and_then(|d| d.get(..bytes as usize)) else { return -1 };
+            data
+        };
+        if data.len() > films::MOST_PIECE {
+            return -1;
+        }
+        let Some(w) = seat(memory, n).give(*kind, epoch as u32, us.wrapping_mul(10), data) else { return 0 };
         tell(w);
         1
     }

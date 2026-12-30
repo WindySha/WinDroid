@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "log.hpp"
+#include "nt/motion.hpp"
 #include "nt/power.hpp"
 #include "nt/wifi.hpp"
 
@@ -14,6 +15,9 @@ bool phone_line(const std::string& line) {
     const char* text = line.c_str() + 2;
     Phone& p = phone();
     switch (line[0]) {
+        case 'M':
+            motion_line(line);
+            return true;
         case 'B': {
             i32 percent, plugged, charging;
             if (std::sscanf(text, "%d %d %d", &percent, &plugged, &charging) == 3) power_battery(percent, plugged, charging);

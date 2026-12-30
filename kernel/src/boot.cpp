@@ -40,6 +40,7 @@
 #include "wow/wow.hpp"
 #include "nt/microphone.hpp"
 #include "nt/sound.hpp"
+#include "win32k/session.hpp"
 
 namespace pn {
 
@@ -68,6 +69,23 @@ static u64 now_100ns(clockid_t clk) {
 
 u64 system_time_100ns() { return now_100ns(CLOCK_REALTIME) + kEpochDelta; }
 u64 interrupt_time_100ns() { return now_100ns(CLOCK_BOOTTIME); }
+
+// What the system time is ahead of the uptime by. A thread may be held up between two clocks: then once more.
+static u64 clocks_apart() {
+    for (;;) {
+        const u64 up = interrupt_time_100ns(), now = system_time_100ns();
+        if (interrupt_time_100ns() - up < 10'000) return now - up;
+    }
+}
+
+u64 boot_time_100ns() {
+    u64& known = win32k::session_slot(win32k::SLOT_BOOT_EPOCH);
+    u64 was = __atomic_load_n(&known, __ATOMIC_ACQUIRE);  // before the clocks: a newer value is not replaced by an older one
+    const u64 now = clocks_apart();
+    if (now - was + 100'000 < 200'000) return was;  // the same but for the time that reading the clocks takes
+    // The first to ask, or somebody has set the phone's clock: the time of the start moves with it, as on Windows.
+    return __atomic_compare_exchange_n(&known, &was, now, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ? now : was;
+}
 
 static void put_ksystem_time(u8* at, u64 v) {
     // Readers retry until High1Time == High2Time.

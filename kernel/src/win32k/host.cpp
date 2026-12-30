@@ -58,6 +58,7 @@
 #include "../nls.hpp"
 #include "../nt/camera.hpp"
 #include "../nt/video.hpp"
+#include "../nt/motion.hpp"
 #include "../nt/devices.hpp"
 #include "../nt/haptics.hpp"
 #include "../nt/microphone.hpp"
@@ -144,6 +145,7 @@ struct Client {
     bool hidden = false;
     std::string pending;     // an icon asked for
     CameraTold camera;
+    u32 motion_seen = 0;
     u64 colors = 0;          // as it was told
     MotorTold motor;
     int sound = -1;          // whether something plays, as it was told; -1: it does not have the memory for sound yet
@@ -496,6 +498,12 @@ void tell_camera(Client& c) {
         else say(c, line);
 }
 
+// Report a change in the shortest requested interval of any active sensor.
+void tell_motion(Client& c) {
+    std::string line;
+    if (motion_demand(c.motion_seen, line)) say(c, line);
+}
+
 // Light or dark, and the accent colour (nt/colors.hpp).
 void tell_colors(Client& c) {
     const u64 now = display().colors;
@@ -623,6 +631,7 @@ bool signalled(const char16_t* event) {
                 if (!c->view && !c->fresh) tell_microphone(*c);
                 if (!c->view && !c->fresh) tell_camera(*c);
                 if (!c->view && !c->fresh) tell_films(*c);
+                if (!c->view && !c->fresh) tell_motion(*c);
                 if (!c->view && !c->fresh) tell_colors(*c);
                 if (!c->view && !c->fresh) tell_motor(*c);
                 Rect part = c->view ? intersect(dirty, Rect{0, 0, c->frame_w, c->frame_h}) : dirty;
@@ -1035,6 +1044,7 @@ void host_main(int liveness, int liveness_write, int w, int h, const std::string
     video_host_init();
     wifi_host_init();
     devices::host_init();
+    motion_host_init();
     sound_host_init();
     microphone_host_init();
     haptics_host_init();

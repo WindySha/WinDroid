@@ -487,7 +487,7 @@ void main() {\n\
         hdr: bool,
         gl: Option<GlState>,
         gl_tried: bool,
-        cpu_geom_set: bool,
+        cpu_geom: (i32, i32),
     }
 
     /// `Native.open(Surface, hdr): Long`, 0 if it is gone.
@@ -495,7 +495,7 @@ void main() {\n\
     unsafe extern "system" fn Java_run_w10m_app_Native_open(env: Env, _: *mut c_void, surface: *mut c_void, hdr: u8) -> i64 {
         let anw = ANativeWindow_fromSurface(env, surface);
         if anw.is_null() { return 0; }
-        Box::into_raw(Box::new(WindowState { anw, hdr: hdr != 0, gl: None, gl_tried: false, cpu_geom_set: false })) as i64
+        Box::into_raw(Box::new(WindowState { anw, hdr: hdr != 0, gl: None, gl_tried: false, cpu_geom: (0, 0) })) as i64
     }
 
     #[no_mangle]
@@ -532,9 +532,9 @@ void main() {\n\
         }
 
         // Fallback CPU path (ANativeWindow_lock + NEON BGRA->RGBX copy)
-        if !state.cpu_geom_set {
+        if state.cpu_geom != (width, height) {
             ANativeWindow_setBuffersGeometry(state.anw, width, height, 2); // WINDOW_FORMAT_RGBX_8888
-            state.cpu_geom_set = true;
+            state.cpu_geom = (width, height);
         }
         let mut b: Buffer = std::mem::zeroed();
         // It comes back larger when the buffer does not have the picture before this one.

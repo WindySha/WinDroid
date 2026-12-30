@@ -51,11 +51,14 @@ class Link(private val name: String, private var width: Int, private var height:
         /** Windows wants the phone to vibrate, or to stop; see [Motor.take]. */
         fun onMotor(line: String)
 
+        /** Requested sampling intervals, in the order of the Android sensor inventory. */
+        fun onSensors(from: Link, intervals: String)
+
         /** Windows' colours: see [Colors]. */
         fun onColors(light: Boolean, accent: Int)
 
         /** The connection has ended. */
-        fun onGone()
+        fun onGone(from: Link)
 
         /** Windows was shut down, or is to start again. */
         fun onEnded(restart: Boolean)
@@ -65,6 +68,11 @@ class Link(private val name: String, private var width: Int, private var height:
     private val out = Executors.newSingleThreadExecutor()
     @Volatile private var open = true
     @Volatile private var socket: LocalSocket? = null
+
+    /** The last line of each kind that tell() was given: a kernel that connects later hears it as well. */
+    private val told = LinkedHashMap<Char, String>()
+    private class Update(var text: String)
+    private val updates = mutableMapOf<Char, Update>()
 
     init {
         Thread(::run, "link").start()
@@ -90,9 +98,6 @@ class Link(private val name: String, private var width: Int, private var height:
     /** All fingers of one moment, each as `finger state x y`; the states are in docs/research/08-input.md. */
     fun touch(ms: Long, fingers: List<String>) = send("T $ms ${fingers.size}" + fingers.joinToString("") { " $it" })
 
-    /** The last line of each kind that tell() was given: a kernel that connects later hears it as well. */
-    private val told = LinkedHashMap<Char, String>()
-
     /** Something that lasts: the battery, the network, the time zone (Device). The first letter is its kind. */
     fun tell(line: String) {
         synchronized(this) { told[line[0]] = line }
@@ -110,6 +115,34 @@ class Link(private val name: String, private var width: Int, private var height:
     /** Windows shuts down, and says `x 0` at the end of it. */
     fun turnOff() = send("X")
 
+    // Keep at most one pending update per sensor. A slow kernel must not accumulate
+    // stale motion history or put a long queue of sensor events ahead of touch input.
+    @Synchronized
+    internal fun sample(line: String) {
+        if (line == "M clear" || line == "M off") {
+            updates.clear()
+            if (line == "M off") told['M'] = line
+            return send(line)
+        }
+        val target = socket ?: return
+        val key = line[2] // M 0 through M 8
+        updates[key]?.let { it.text = line; return }
+        val entry = Update(line)
+        updates[key] = entry
+        try {
+            out.execute {
+                val text = synchronized(this) {
+                    if (updates[key] !== entry) return@execute
+                    updates.remove(key)
+                    entry.text
+                }
+                if (target === socket) runCatching { target.outputStream.write("$text\n".toByteArray()) }
+            }
+        } catch (_: RejectedExecutionException) {
+            updates.remove(key)
+        }
+    }
+
     @Synchronized
     private fun hello() = "z $width $height"
 
@@ -124,21 +157,29 @@ class Link(private val name: String, private var width: Int, private var height:
     }
 
     private fun run() {
+        var reconnect = false
         while (open) {
             val s = LocalSocket(LocalSocket.SOCKET_STREAM)
             try {
                 s.connect(LocalSocketAddress(name, LocalSocketAddress.Namespace.ABSTRACT))
                 // Under the lock: a line told meanwhile is either among these or finds the socket.
                 synchronized(this) {
-                    s.outputStream.write((listOf(hello()) + told.values).joinToString("") { "$it\n" }.toByteArray())
+                    val reset = if (reconnect && told.containsKey('M')) listOf("M clear") else emptyList()
+                    s.outputStream.write((listOf(hello()) + reset + told.values).joinToString("") { "$it\n" }.toByteArray())
                     socket = s
+                    reconnect = true
                 }
                 read(s)
             } catch (_: IOException) {
                 // The kernel is still starting, or has ended; Session knows which.
             } finally {
-                if (socket != null) listener.onGone()
-                socket = null
+                if (socket != null) {
+                    synchronized(this) {
+                        socket = null
+                        updates.clear()
+                    }
+                    listener.onGone(this)
+                }
                 sound.gone()
                 runCatching { s.close() }
             }
@@ -216,6 +257,7 @@ class Link(private val name: String, private var width: Int, private var height:
             }
             line.startsWith("x ") -> listener.onEnded(line != "x 0")
             line.startsWith("s W ") -> listener.onWifi(line.substring(2))
+            line.startsWith("M ") -> listener.onSensors(this, line.drop(2))
             line.startsWith("t ") -> line.split(" ").let { listener.onColors(it[1] == "1", it[2].toInt() or (0xFF shl 24)) }
             line.startsWith("V ") -> listener.onMotor(line)
             // The rest is for desktop programs: the caret, the clipboard, a list of windows, sound recording.

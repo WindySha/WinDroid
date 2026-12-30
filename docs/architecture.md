@@ -67,7 +67,7 @@ of it, or a critical one dies, Windows starts anew, as a phone would.
 | Microphone (02, section 26) | an endpoint plug-in in `audiodg`, `driver/microphone` | AAudio input, open only while a program records, `crates/w10m-sound` |
 | Vibration (02, section 27) | the device that a phone's motor has | a line `V <strength>`, `VibratorManager` |
 | Camera (09) | a media source for Media Foundation, `driver/camera` | Camera2, frames in shared memory, `crates/w10m-camera` |
-| Videos (09, section 15) | a decoder for Media Foundation, `driver/video` | MediaCodec, pictures in shared memory, `crates/w10m-camera` |
+| Videos (09, sections 15 and 16) | a decoder and an encoder for Media Foundation, `driver/video` | MediaCodec, pictures in shared memory, `crates/w10m-camera` |
 | Network | sockets of Windows on sockets of Linux | the connection that Android has |
 | Battery, time zone | device and registry | lines from the app |
 

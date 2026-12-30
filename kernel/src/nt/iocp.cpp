@@ -372,6 +372,12 @@ bool async_shared() {
     return false;
 }
 
+bool async_port() {
+    for (auto& weak : async().packets)
+        if (auto p = weak.lock(); p && p->port && p->target && p->target->type == ObjType::Port) return true;
+    return false;
+}
+
 void iocp_post(Object* port, u64 key, u64 apc, u64 status, u64 information) {
     post(*static_cast<IoCompletion*>(port), {key, apc, status, information});
 }

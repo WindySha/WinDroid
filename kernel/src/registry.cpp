@@ -14,6 +14,9 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -1939,25 +1942,64 @@ static void mount_all() {
         if (const RegValue* v = reg_value(*maps, u"Start"); v && v->data.size() == 4 && v->data[0] == 4)
             set_dword(*maps, u"Start", 3);
     }
-    // 3. Tips (WhatsNew.Store.exe) queries DeviceTargetingInfo on startup.
+    // 3. Tips (WhatsNew.Store.exe) and Settings -> System -> About (phoneinfo.dll) query DeviceTargetingInfo.
+    // The phone's own maker, model and firmware from Android's properties, preserving any user-customized PhoneFriendlyName.
+    // Every process does this for itself at its start, so only what stays the same while the phone is on may be used here.
     RegNode& dti = ensure(ensure(*system, u"Platform", false), u"DeviceTargetingInfo", false);
-    if (!reg_value(dti, u"PhoneManufacturer")) {
-        static constexpr std::pair<const char16_t*, const char16_t*> kDti[] = {
-            {u"PhoneFriendlyName", u"Windows phone"},
-            {u"PhoneManufacturer", u"MicrosoftMDG"},
-            {u"PhoneManufacturerDisplayName", u"Microsoft"},
-            {u"PhoneManufacturerModelName", u"RM-1104_1000"},
-            {u"PhoneModelName", u"Lumia 950"},
-            {u"PhoneHardwareVariant", u"RM-1104"},
-            {u"PhoneHardwareRevision", u"1.0.0.0"},
-            {u"PhoneFirmwareRevision", u"01078.00053.16236.35005"},
-            {u"PhoneSOCVersion", u"8992"},
-            {u"PhoneROMVersion", u"10.0.15254.603"},
-            {u"PhoneMobileOperatorName", u"000-88"},
-            {u"PhoneMobileOperatorDisplayName", u"Open Market"},
-        };
-        for (auto [k, v] : kDti) set_sz(dti, k, v);
+    if (!reg_value(dti, u"PhoneFriendlyName")) set_sz(dti, u"PhoneFriendlyName", u"Windows phone");
+    auto android_prop = [](const char* name) -> std::string {
+#ifdef __ANDROID__
+        char buf[PROP_VALUE_MAX] = {};
+        if (__system_property_get(name, buf) > 0) {
+            std::string s(buf);
+            while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == ',')) s.pop_back();
+            if (!s.empty() && strcasecmp(s.c_str(), "unknown") != 0) return s;
+        }
+#else
+        (void)name;
+#endif
+        return {};
+    };
+    auto pick = [&](std::initializer_list<const char*> props, const char* fallback) -> std::u16string {
+        for (const char* p : props) {
+            if (std::string v = android_prop(p); !v.empty()) return widen(v);
+        }
+        return widen(fallback);
+    };
+    const std::string mfr = android_prop("ro.product.manufacturer");
+    const std::string brand = android_prop("ro.product.brand");
+    const std::string model = android_prop("ro.product.model");
+    const std::string market = android_prop("ro.product.marketname");
+    std::string display_model = !market.empty() ? market : model;
+    if (!display_model.empty() && !brand.empty() &&
+        strncasecmp(display_model.c_str(), brand.c_str(), brand.size()) != 0) {
+        display_model = brand + " " + display_model;
     }
+    std::string hw_rev = android_prop("ro.boot.hardware.revision");
+    if (hw_rev.empty()) {
+        std::string rev = android_prop("ro.revision");
+        if (!rev.empty() && rev != "0") hw_rev = rev;
+    }
+    const std::pair<const char16_t*, std::u16string> dti_values[] = {
+        {u"PhoneManufacturer", widen(!mfr.empty() ? mfr : "MicrosoftMDG")},
+        {u"PhoneManufacturerDisplayName", widen(!brand.empty() ? brand : (!mfr.empty() ? mfr : "Microsoft"))},
+        {u"PhoneManufacturerModelName", widen(!model.empty() ? model : "RM-1104_1000")},
+        {u"PhoneModelName", widen(!display_model.empty() ? display_model : "Lumia 950")},
+        {u"PhoneHardwareVariant", widen(!model.empty() ? model : "RM-1104")},
+        {u"PhoneHardwareRevision", widen(!hw_rev.empty() ? hw_rev : "1.0.0.0")},
+        {u"PhoneFirmwareRevision", pick({"ro.build.display.id", "ro.build.id"}, "01078.00053.16236.35005")},
+        {u"PhoneBootLoaderVersion", pick({"ro.bootloader", "ro.build.version.incremental"}, "1.0.0.0")},
+        {u"PhoneRadioSoftwareRevision", pick({"gsm.version.baseband"}, "1.0.0.0")},
+        {u"PhoneRadioHardwareRevision", pick({"ro.soc.model", "ro.hardware"}, "1.0.0.0")},
+        // Not the real one: Media Foundation, the shell and Settings compare it with a list of the chips of Windows phones
+        // (8992, 8994, 8996...), and with any other they take features away.
+        {u"PhoneSOCVersion", u"8992"},
+        {u"PhoneROMVersion", u"10.0.15254.603"},
+        // Whom the phone was sold by, not the network it is in: updates and telemetry read it.
+        {u"PhoneMobileOperatorName", u"000-88"},
+        {u"PhoneMobileOperatorDisplayName", u"Open Market"},
+    };
+    for (const auto& [k, v] : dti_values) set_sz(dti, k, v.c_str());
     // 4. Remove the Windows Phone sideloaded/unsigned app count limit (MaxUnsignedApp).
     RegNode* devreg = &machine;
     for (const char16_t* k : {u"SOFTWARE", u"Microsoft", u"DeviceReg", u"Install"}) devreg = &ensure(*devreg, k, false);
@@ -2039,6 +2081,10 @@ static void check_index() {
 // first one has none left. This gives them the numbers from 0 on.
 // SensorService is one of those. Nobody answered Windows.Devices.Sensors.dll then when it asked how the phone is held, and it went
 // on with a handle that it had never set (docs/research/09-camera.md, section 12).
+// EFS, a service in lsass.exe, is another. Whoever asks whether the lock screen wants a PIN (DeviceLockIsPinRequired), as the
+// Action Center does each time it opens or closes, asks it by RPC, and feclient.dll tried three times, 900 ms in all, in the
+// window manager's own thread.
+// And bssvc, the notifications and background tasks of Windows Phone 8 apps: BNSClient.dll got 800706D9, "no such interface".
 static void count_triggers(const std::u16string& service) {
     std::shared_ptr<RegNode> info;
     if (!nt_success(reg_open(u"\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Services\\" + service + u"\\TriggerInfo", false, info))) return;
@@ -2106,6 +2152,8 @@ void registry_init(const std::string& root) {
     sh.lock.unlock();
     if (first) camera_registry(), video_registry();  // what is as it has to be stays as it is
     if (first) count_triggers(u"SensorService");
+    if (first) count_triggers(u"EFS");
+    if (first) count_triggers(u"bssvc");
     if (first) colors_tell();
     g_set_up = cfg + "POCKETNT.SETUP";
     if (first && g_seen && access(g_set_up.c_str(), F_OK) != 0)

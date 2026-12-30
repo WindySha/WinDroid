@@ -123,9 +123,10 @@ int main(int argc, char** argv) {
         log_set_prefix(prefix);
     }
     if (const char* sz = std::getenv("POCKETNT_SCREEN_SIZE")) {
-        // WIDTHxHEIGHT of the display win32k draws on
+        // WIDTHxHEIGHT of the display win32k draws on; a frame has room for no more than 3840 each way (kScreenMost)
         int w = 0, h = 0;
-        if (std::sscanf(sz, "%dx%d", &w, &h) == 2 && w >= 640 && h >= 400 && w <= 7680 && h <= 4320) {
+        char more;
+        if (std::sscanf(sz, "%dx%d%c", &w, &h, &more) == 2 && w >= 640 && h >= 400 && w <= 3840 && h <= 3840) {
             g_config.screen_w = w;
             g_config.screen_h = h;
         }

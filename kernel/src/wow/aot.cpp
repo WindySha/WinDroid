@@ -42,7 +42,7 @@ namespace pn::wow {
 namespace {
 
 constexpr char kAotMagic[8] = {'P', 'N', 'T', 'A', 'O', 'T', '0', '2'};
-constexpr u32 kAotVersion = 2;
+constexpr u32 kAotVersion = 3;  // 3: no block holds values that were read out of .text
 constexpr u32 kAotFlagPrecompileComplete = 1u << 0;  // written by offline --aot (distinguishes full precompile from partial runtime cache)
 constexpr size_t kMaxAotFileBytes = 1024u << 20;      // 1 GiB sanity cap per module file (fits large ARM32 DLLs such as venetium_engine.dll, < 4 GiB u32 offset)
 constexpr size_t kMaxModuleCodeBytes = 512u << 20;    // max raw ARM64 code bytes per module
@@ -117,10 +117,53 @@ struct AotModule {
     const AotIndexEntry* index = nullptr;
     u32 block_count = 0;
     std::atomic<u64> map_abi_hash{0};
-    std::atomic<bool> dirty{false};  // set if code_changed() touched this module
+    // Page-granular dirty bitmap (1 bit per 4 KB page of image_size) so patching one page does not discard
+    // AOT hits for the rest of the module. Fast-path `any_dirty` avoids bitmap reads on unmodified DLLs.
+    std::atomic<bool> any_dirty{false};
+    std::unique_ptr<std::atomic<u64>[]> dirty_pages;
+    u32 dirty_words = 0;
+
+    void init_dirty_bitmap() {
+        const u32 pages = (origin.image_size + 4095u) >> 12;
+        dirty_words = (pages + 63u) >> 6;
+        if (dirty_words > 0) {
+            dirty_pages = std::make_unique<std::atomic<u64>[]>(dirty_words);
+            for (u32 i = 0; i < dirty_words; ++i) dirty_pages[i].store(0, std::memory_order_relaxed);
+        }
+    }
+
+    bool is_range_dirty(u32 pc, u32 guest_size) const {
+        if (!any_dirty.load(std::memory_order_relaxed)) return false;
+        if (!dirty_pages || pc < origin.image_base) return true;
+        const u32 rel_start = pc - origin.image_base;
+        const u32 rel_end = rel_start + std::max<u32>(guest_size, 1) - 1;
+        const u32 p0 = rel_start >> 12;
+        const u32 p1 = rel_end >> 12;
+        for (u32 pg = p0; pg <= p1; ++pg) {
+            const u32 w = pg >> 6;
+            if (w >= dirty_words) return true;
+            if (dirty_pages[w].load(std::memory_order_relaxed) & (1ull << (pg & 63u))) return true;
+        }
+        return false;
+    }
+
+    void mark_dirty(u64 start, u64 end) {
+        if (!dirty_pages || end <= origin.image_base) return;
+        const u64 img_end = u64{origin.image_base} + origin.image_size;
+        const u64 clamped_start = std::max<u64>(start, origin.image_base);
+        const u64 clamped_end = std::min<u64>(end, img_end);
+        if (clamped_start >= clamped_end) return;
+        const u32 p0 = static_cast<u32>(clamped_start - origin.image_base) >> 12;
+        const u32 p1 = static_cast<u32>(clamped_end - 1 - origin.image_base) >> 12;
+        for (u32 pg = p0; pg <= p1; ++pg) {
+            const u32 w = pg >> 6;
+            if (w < dirty_words) dirty_pages[w].fetch_or(1ull << (pg & 63u), std::memory_order_relaxed);
+        }
+        any_dirty.store(true, std::memory_order_relaxed);
+    }
 
     bool contains_ro_exec(u32 pc, u32 guest_size) const {
-        if (dirty.load(std::memory_order_relaxed)) return false;
+        if (is_range_dirty(pc, guest_size)) return false;
         const u64 end = u64{pc} + std::max<u32>(guest_size, 1);
         for (const auto& r : exec_ranges)
             if (pc >= r.start && end <= r.end) return true;
@@ -469,7 +512,7 @@ bool write_aot_file(int fd, const FileOrigin& origin, u64 abi_hash, u32 flags,
 bool merge_and_save_aot_file(const AotModule& mod, u64 abi_hash, std::vector<Dynarmic::A32::AotBlock>&& fresh,
                              size_t* saved_blocks = nullptr, size_t* saved_bytes = nullptr,
                              bool precompile_complete = false, bool replace = false) {
-    if (aot_dir_path.empty() || !abi_hash || fresh.empty() || mod.dirty.load(std::memory_order_relaxed)) return false;
+    if (aot_dir_path.empty() || !abi_hash || fresh.empty()) return false;
 
     int lfd = ::open(mod.lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lfd < 0) return false;
@@ -640,7 +683,7 @@ void aot_set_abi_hash(u64 hash) {
     const size_t n = std::min(g_module_count.load(std::memory_order_acquire), kMaxTrackedModules);
     for (size_t i = 0; i < n; ++i) {
         AotModule* m = g_module_slots[i];
-        if (!m || m->map_abi_hash.load(std::memory_order_acquire) == hash || m->map_base || m->dirty.load(std::memory_order_relaxed)) continue;
+        if (!m || m->map_abi_hash.load(std::memory_order_acquire) == hash || m->map_base) continue;
         if (mmap_aot_file(m->aot_path, m->origin, hash, *m)) {
             const auto slash = m->host_path.find_last_of('/');
             const char* name = slash == std::string::npos ? m->host_path.c_str() : m->host_path.c_str() + slash + 1;
@@ -664,6 +707,7 @@ void aot_module_mapped(const Section& sec, u64 base) {
     mod->lock_path = stem + ".lock";
     mod->origin = origin;
     mod->exec_ranges = std::move(ranges);
+    mod->init_dirty_bitmap();
 
     // Zero-copy mmap of the sorted index + ARM64 blocks (takes ~0.05 ms; Linux shares pages across processes).
     // Early modules mapped before the first Jit initializes g_abi_hash are mapped lazily in aot_set_abi_hash().
@@ -682,7 +726,7 @@ void aot_module_mapped(const Section& sec, u64 base) {
     }
     for (size_t i = 0; i < n; ++i) {
         AotModule* cur = g_module_slots[i];
-        if (cur && cur->origin.image_base == origin.image_base && cur->host_path == mod->host_path && !cur->dirty.load()) {
+        if (cur && cur->origin.image_base == origin.image_base && cur->host_path == mod->host_path && !cur->any_dirty.load(std::memory_order_relaxed)) {
             if (mod->map_base) munmap(const_cast<u8*>(mod->map_base), mod->map_size);
             return;
         }
@@ -704,15 +748,21 @@ void aot_invalidate_range(u64 start, u64 size) {
     const size_t n = std::min(g_module_count.load(std::memory_order_acquire), kMaxTrackedModules);
     for (size_t i = 0; i < n; ++i) {
         AotModule* m = g_module_slots[i];
-        if (!m || m->dirty.load(std::memory_order_relaxed)) continue;
-        // Only invalidate if [start, end) overlaps a read-only executable (.text) section, not IAT/.rdata/.data.
+        if (!m) continue;
+        // Mark only the touched 4 KB pages inside read-only executable (.text) sections dirty.
         for (const auto& r : m->exec_ranges) {
-            if (start < r.end && end > r.start) {
-                m->dirty.store(true, std::memory_order_relaxed);
-                break;
-            }
+            const u64 s = std::max<u64>(start, r.start);
+            const u64 e = std::min<u64>(end, r.end);
+            if (s < e) m->mark_dirty(s, e);
         }
     }
+    std::atomic_thread_fence(std::memory_order_seq_cst);  // see aot_code_changed()
+}
+
+bool aot_code_changed(u32 pc, u32 size) {
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    const AotModule* m = g_page_mod[pc >> 16].load(std::memory_order_acquire);
+    return !m || m->is_range_dirty(pc, size);
 }
 
 bool aot_lookup_block(u64 location, Dynarmic::A32::AotBlockView& out) {
@@ -721,8 +771,8 @@ bool aot_lookup_block(u64 location, Dynarmic::A32::AotBlockView& out) {
     const u32 pc = static_cast<u32>(location);
     const AotModule* m = g_page_mod[pc >> 16].load(std::memory_order_acquire);
     if (!m || m->map_abi_hash.load(std::memory_order_acquire) != abi || !m->map_base ||
-        m->dirty.load(std::memory_order_relaxed) || pc < m->origin.image_base ||
-        u64{pc} >= u64{m->origin.image_base} + m->origin.image_size) {
+        pc < m->origin.image_base || u64{pc} >= u64{m->origin.image_base} + m->origin.image_size ||
+        m->is_range_dirty(pc, 4)) {
         return false;
     }
     const AotIndexEntry* begin = m->index;
@@ -730,7 +780,9 @@ bool aot_lookup_block(u64 location, Dynarmic::A32::AotBlockView& out) {
     const AotIndexEntry* it =
         std::lower_bound(begin, end, location, [](const AotIndexEntry& e, u64 loc) { return e.location < loc; });
     if (it == end || it->location != location) return false;
-    return decode_record_view(m->map_base, m->map_size, it->record_offset, it->record_size, out);
+    if (!decode_record_view(m->map_base, m->map_size, it->record_offset, it->record_size, out)) return false;
+    if (m->is_range_dirty(pc, out.guest_size)) return false;
+    return true;
 }
 
 void aot_submit_blocks(std::vector<Dynarmic::A32::AotBlock>&& blocks) {
@@ -882,6 +934,43 @@ void collect_pe_seeds(const u8* mem, u64 base, const ImageInfo& img, const std::
                 u32 begin_rva = 0;
                 std::memcpy(&begin_rva, mem + pdata_rva + i * 8, 4);
                 if (begin_rva) add_rva(begin_rva);
+            }
+        }
+    }
+
+    // Scan PE Base Relocations (.reloc, dir[5]) for Thumb function pointers (vtables, virtual methods,
+    // callbacks, .CRT$XCU initializers, and jump-table pointers into read-only .text).
+    if (num_dirs > 5) {
+        u32 rel_rva = 0, rel_sz = 0;
+        std::memcpy(&rel_rva, dirs + 5 * 8, 4);
+        std::memcpy(&rel_sz, dirs + 5 * 8 + 4, 4);
+        if (rel_rva && rel_sz >= 8 && u64{rel_rva} + rel_sz <= img.size_of_image) {
+            u32 off = 0;
+            while (off + 8 <= rel_sz) {
+                u32 page_rva = 0, blk_sz = 0;
+                std::memcpy(&page_rva, mem + rel_rva + off, 4);
+                std::memcpy(&blk_sz, mem + rel_rva + off + 4, 4);
+                if (blk_sz < 8 || off + blk_sz > rel_sz) break;
+                const u32 nent = (blk_sz - 8) / 2;
+                for (u32 i = 0; i < nent; ++i) {
+                    u16 ent = 0;
+                    std::memcpy(&ent, mem + rel_rva + off + 8 + i * 2, 2);
+                    if ((ent >> 12) != 3) continue;  // IMAGE_REL_BASED_HIGHLOW
+                    const u32 rva = page_rva + (ent & 0x0FFFu);
+                    if (u64{rva} + 4 > img.size_of_image) continue;
+                    u32 val = 0;
+                    std::memcpy(&val, mem + rva, 4);
+                    if ((val & 1u) != 1u) continue;  // ARMNT Thumb interworking bit
+                    const u32 pc = val & ~1u;
+                    if (!in_exec(pc) || pc < base) continue;
+                    const u32 pc_rva = static_cast<u32>(pc - base);
+                    if (u64{pc_rva} + 2 > img.size_of_image) continue;
+                    u16 hw = 0;
+                    std::memcpy(&hw, mem + pc_rva, 2);
+                    if (hw == 0x0000 || hw == 0xFFFF) continue;  // skip alignment/padding words
+                    out.push_back(pc);
+                }
+                off += blk_sz;
             }
         }
     }
@@ -1094,17 +1183,50 @@ int aot_precompile_cli(const std::string& root, const std::string& target) {
 
     const bool force = (target == "force");
     const bool background = (target == "bg");
+    // What an --aot that was stopped has left (new.*). Not while Windows runs: its programs save their code in such files too.
+    if (DIR* d = background ? nullptr : opendir(aot_dir_path.c_str())) {
+        while (dirent* e = readdir(d)) {
+            if (std::strncmp(e->d_name, "new.", 4) == 0) {
+                unlink((aot_dir_path + "/" + e->d_name).c_str());
+            }
+        }
+        closedir(d);
+    }
+
+    auto prune_stale_abi = [&]() {
+        if (target != "all" && target != "force" && target != "bg" && target != "system") return;
+        DIR* d = opendir(aot_dir_path.c_str());
+        if (!d) return;
+        size_t pruned = 0;
+        while (dirent* e = readdir(d)) {
+            const std::string fn = e->d_name;
+            if (fn.size() <= 4 || fn.compare(fn.size() - 4, 4, ".aot") != 0) continue;
+            const std::string full = aot_dir_path + "/" + fn;
+            int fd = ::open(full.c_str(), O_RDONLY | O_CLOEXEC);
+            if (fd < 0) continue;
+            AotFileHeader hdr{};
+            const bool stale = pread(fd, &hdr, sizeof hdr, 0) != static_cast<ssize_t>(sizeof hdr) ||
+                               std::memcmp(hdr.magic, kAotMagic, sizeof kAotMagic) != 0 ||
+                               hdr.version != kAotVersion || hdr.abi_hash != abi_hash;
+            ::close(fd);
+            if (stale && unlink(full.c_str()) == 0) ++pruned;
+        }
+        closedir(d);
+        if (pruned > 0) std::fprintf(stderr, "[aot] pruned %zu stale-ABI .aot file(s)\n", pruned);
+    };
+
     if (background) {
         if (nice(10) < 0) {}
     }
     size_t skipped = 0;
     std::vector<std::u16string> todo;
+    // -1 for Data/PROGRAMS: the packages in its WINDOWSAPPS lie one directory deeper than the others there.
     if (target == "all" || force || background) {
         collect_arm32_recursive(root + "/Windows/SysArm32", root, 0, abi_hash, force, skipped, todo);
-        if (access((root + "/Data/PROGRAMS/WINDOWSAPPS").c_str(), F_OK) == 0) {
-            collect_arm32_recursive(root + "/Data/PROGRAMS/WINDOWSAPPS", root, 0, abi_hash, force, skipped, todo);
+        if (access((root + "/Data/PROGRAMS").c_str(), F_OK) == 0) {
+            collect_arm32_recursive(root + "/Data/PROGRAMS", root, -1, abi_hash, force, skipped, todo);
         } else {
-            collect_arm32_recursive(root + "/Data/Programs/WindowsApps", root, 0, abi_hash, force, skipped, todo);
+            collect_arm32_recursive(root + "/Data/Programs", root, -1, abi_hash, force, skipped, todo);
         }
         collect_arm32_recursive(root + "/Programs", root, 0, abi_hash, force, skipped, todo);
         collect_arm32_recursive(root + "/WPSystem", root, 0, abi_hash, force, skipped, todo);
@@ -1123,10 +1245,10 @@ int aot_precompile_cli(const std::string& root, const std::string& target) {
             ResolvedPath rp;
             if (nt_success(resolve_nt_path(t, rp)) && rp.exists) todo.push_back(t);
         }
-        if (access((root + "/Data/PROGRAMS/WINDOWSAPPS").c_str(), F_OK) == 0) {
-            collect_arm32_recursive(root + "/Data/PROGRAMS/WINDOWSAPPS", root, 0, abi_hash, false, skipped, todo);
+        if (access((root + "/Data/PROGRAMS").c_str(), F_OK) == 0) {
+            collect_arm32_recursive(root + "/Data/PROGRAMS", root, -1, abi_hash, false, skipped, todo);
         } else {
-            collect_arm32_recursive(root + "/Data/Programs/WindowsApps", root, 0, abi_hash, false, skipped, todo);
+            collect_arm32_recursive(root + "/Data/Programs", root, -1, abi_hash, false, skipped, todo);
         }
         collect_arm32_recursive(root + "/Programs", root, 0, abi_hash, false, skipped, todo);
         collect_arm32_recursive(root + "/WPSystem", root, 0, abi_hash, false, skipped, todo);
@@ -1137,6 +1259,7 @@ int aot_precompile_cli(const std::string& root, const std::string& target) {
     }
 
     if (todo.empty()) {
+        prune_stale_abi();
         const auto scan_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
         std::fprintf(stderr, "[aot] up to date: %zu modules cached (%lld ms, abi=%016llx)\n",
                      skipped, static_cast<long long>(scan_ms), static_cast<unsigned long long>(abi_hash));
@@ -1183,6 +1306,7 @@ int aot_precompile_cli(const std::string& root, const std::string& target) {
         });
     }
     for (auto& th : threads) th.join();
+    prune_stale_abi();
 
     const auto total_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
     std::fprintf(stderr, "[aot] done: compiled %zu/%zu modules (%zu already cached, %zu threads) into %s (%lld ms, abi=%016llx)\n",

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build.sh OUT.dll [arm]: pntvideo.dll, our decoder for H.264 (main.cpp), for ARM64 or for ARM32 programs. As
+# build.sh OUT.dll [arm]: pntvideo.dll, our decoder and encoder for H.264, for ARM64 or for ARM32 programs. As
 # driver/umd/build.sh: with zig's headers for Windows and LLVM's linker, import libraries from the DLLs of the image (ROOT), and
 # the same file from the same sources.
 set -euo pipefail
@@ -13,7 +13,7 @@ for d in kernelbase ntdll combase mfplat; do
     python3 -I "$HERE/../../tools/pe.py" "$ROOT/Windows/$system/$d.dll" > "$O/$d.def"
     "$LLVM/llvm-dlltool" -m $machine -d "$O/$d.def" -l "$O/$d.lib"; libs+=("$O/$d.lib")
 done
-for f in video/main umd/runtime; do
+for f in video/main video/encoder umd/runtime; do
     zig c++ -target $target -O2 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-stack-protector -Wall -Wno-unknown-pragmas -c -o "$O/${f##*/}.obj" "$HERE/../$f.cpp"
     objects+=("$O/${f##*/}.obj")
 done

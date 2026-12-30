@@ -60,7 +60,7 @@ u64 number_after(const std::string& s, const char* name) {
 }
 
 u64 created_at(u64 start_ticks) {
-    return system_time_100ns() - interrupt_time_100ns() + ticks(start_ticks);
+    return boot_time_100ns() + ticks(start_ticks);
 }
 
 }  // namespace
@@ -133,6 +133,16 @@ bool host_process(int pid, HostProcess& out, bool with_threads) {
         }
         closedir(d);
     }
+    return true;
+}
+
+bool host_thread(int pid, u64 win_tid, HostThread& out) {
+    if (win_tid < 4) return false;
+    const int tid = static_cast<int>((win_tid - 4) / 8);
+    char state;
+    u64 g[53] = {};
+    if (!tid || !stat_fields(slurpf("/proc/%d/task/%d/stat", pid, tid), state, g)) return false;
+    out = {win_tid, ticks(g[14]), ticks(g[15]), created_at(g[22]), state == 'R'};
     return true;
 }
 

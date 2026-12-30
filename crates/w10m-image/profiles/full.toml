@@ -216,18 +216,18 @@ reason = "the same for 32-bit programs, Windows' own Camera among them: without 
 [[ours]]
 path = 'Windows\System32\pntvideo.dll' # the name is in the kernel, and in the DLL itself
 source = 'work/build/driver/video/pntvideo.dll'
-sha256 = '80b838058b6a5e931dfac7b4c755ec059f2845fd9da82310185129c2d0f2be2d'
+sha256 = '41838dbe5f8532f190fa1ea02f236a7e85ff67a5a6d0c09be76597431525ce88'
 rights_of = 'Windows\System32\mfcore.dll'
 made_by = 'kernel/driver/video/build.sh'
-reason = "H.264 for Media Foundation, decoded by the phone: videos play in Photos, and have small pictures"
+reason = "H.264 for Media Foundation, decoded and encoded by the phone: videos play in Photos, and have small pictures; Camera records them"
 
 [[ours]]
 path = 'Windows\SysArm32\pntvideo.dll'
 source = 'work/build/driver/video/arm/pntvideo.dll'
-sha256 = '4854c1622e6a235495cdeaab07e377d595122189b4b00b062116001827acf0e8'
+sha256 = 'b9248aa20342918f24a05b25d1a5250219aa597ba84f6e8c114ba5f3cc8584d8'
 rights_of = 'Windows\SysArm32\mfcore.dll'
 made_by = 'kernel/driver/video/build.sh'
-reason = "the same for 32-bit programs, of which Photos is one"
+reason = "the same for 32-bit programs, of which Photos and Camera are two"
 
 # Only a kernel that sets bit 29 of the process parameters (kernel/src/boot.cpp) makes ntdll look into this directory.
 [[ours]]

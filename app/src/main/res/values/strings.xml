@@ -40,6 +40,11 @@
     <string name="compiling_hint">Pre-compiling 32-bit libraries and apps to ARM64 for faster launches. You can leave the app; it continues in the background.</string>
     <string name="compiling_preparing">Preparing AOT compiler…</string>
     <string name="compiling_done">Optimization complete — starting Windows…</string>
+    <string name="aot_skip">Skip</string>
+    <string name="aot_skip_title">Skip compiling system libraries?</string>
+    <string name="aot_skip_message">If you skip pre-compilation, 32-bit apps will run using JIT instead of AOT, and automatic compilation (on startup and in the background for newly installed apps) will be turned off.\n\nYou can re-enable it or compile 32-bit libraries manually anytime in Settings.</string>
+    <string name="aot_skip_yes">Yes, skip</string>
+    <string name="aot_skip_no">No, keep compiling</string>
     <string name="setting_up">Windows is setting itself up</string>
     <string name="setting_up_hint">Please do not end the app now. It takes some minutes, and only once.</string>
     <string name="starting">Starting Windows</string>
@@ -73,6 +78,9 @@
     <string name="aot_confirm_title">Pre-compile 32-bit libraries?</string>
     <string name="aot_confirm_message">Windows will restart, clear the existing cache, and recompile all 32-bit DLL and EXE files from scratch. This takes several minutes and up to 15 GB of storage.</string>
     <string name="aot_confirm_action">Compile now</string>
+    <string name="sensors">Sensors</string>
+    <string name="share_sensors">Share phone sensors with Windows</string>
+    <string name="share_sensors_about">Windows apps can request motion, orientation, light, pressure and proximity while Windows has focus. Restart Windows to enable. Turning this off stops sharing immediately.</string>
     <string name="verbose_log">Verbose kernel log</string>
     <string name="verbose_log_about">Writes detailed logs (reduces performance; applies from the next start)</string>
     <string name="turn_off">Turn off</string>
@@ -347,8 +355,29 @@
     <string name="installer_unknown_package">Unsupported file type. Choose an .appx, .appxbundle, .msix, .msixbundle, .xap, .cer, or .zip file.</string>
     <string name="installer_dep_badge">Dependency</string>
     <string name="installer_cert_badge">Certificate</string>
-    <string name="hdr_restart_title">Restart Windows?</string>
     <string name="hdr_restart_message">The HDR display setting applies the next time Windows starts.</string>
-    <string name="hdr_restart_now">Restart now</string>
-    <string name="hdr_restart_later">Later</string>
+
+    <!-- Display Resolution & Cutout -->
+    <string name="settings_display">Display</string>
+    <string name="display_resolution_default">Next start: %1$d × %2$d (default 16:9)</string>
+    <string name="display_resolution_native">Next start: %1$d × %2$d (native)</string>
+    <string name="native_resolution">Use native device resolution</string>
+    <string name="native_resolution_about">Experimental. Windows 10 Mobile was designed for 16:9 (1440×2560); native aspect ratios may cause Start screen or Shell scaling and layout quirks. Applies from the next start.</string>
+    <string name="extend_cutout">Extend into status bar &amp; camera cutout</string>
+    <string name="extend_cutout_about">Only with the native resolution. When off (default), Windows stays below the status bar and camera cutout. When on, it uses the full screen height, and the camera may cover a part of it.</string>
+    <string name="display_restart_message">The new resolution applies from the next start of Windows.</string>
+
+    <!-- Host CPU & OS architecture -->
+    <string name="settings_arch">CPU &amp; OS architecture</string>
+    <string name="arch_cpu_label">CPU</string>
+    <string name="arch_cores">%1$d cores</string>
+    <string name="arch_os_label">OS &amp; kernel</string>
+    <string name="arch_abi64_label">64-bit ABIs</string>
+    <string name="arch_abi32_label">32-bit ABIs</string>
+    <string name="arch_none_64_only">None (64-bit only)</string>
+    <string name="arch_none">None</string>
+    <string name="arch_wow32_label">Windows 32-bit engine</string>
+    <string name="arch_wow32_value">AOT cache + dynarmic JIT</string>
+    <string name="arch_wow32_note_64only">This device is 64-bit only (no native ARM32 ABI). 32-bit Windows apps run via AOT pre-translation with dynarmic JIT fallback.</string>
+    <string name="arch_wow32_note_dual">Android reports 32-bit ABI support (%1$s), but Linux ARM64 cannot switch a 64-bit WoW64 process into AArch32 in-process, so 32-bit Windows apps still use AOT pre-translation with dynarmic JIT fallback.</string>
 </resources>

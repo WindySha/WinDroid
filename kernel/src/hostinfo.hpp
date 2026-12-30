@@ -38,5 +38,6 @@ struct MemoryCounts {  // in bytes; what Windows calls committed is not told apa
 MemoryCounts memory_counts();
 
 bool host_process(int host_pid, HostProcess& out, bool with_threads);
+bool host_thread(int host_pid, u64 win_tid, HostThread& out);
 
 }  // namespace pn

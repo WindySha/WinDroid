@@ -18,7 +18,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-private const val TAG = "W10M.films"
+internal const val FILMS = "W10M.films"
 
 /**
  * The memory with the films (kernel/driver/common/video.hpp, crates/w10m-camera/src/films.rs). `memory` is what open() gave;
@@ -35,6 +35,9 @@ internal object Reel {
     const val HEAD = 0
     const val DATA = 1
     const val END = 2
+    /** From an encoder: as DATA, and a film can begin at it. */
+    const val KEY = 3
+    const val NONE = -1
     const val DAMAGED = -2
 
     /** Takes the descriptor over, also when it gives 0: the memory is not the one it should be. */
@@ -71,21 +74,41 @@ internal object Reel {
         memory: Long, seat: Int, epoch: Int, us: Long, left: Int, top: Int, width: Int, height: Int, y: ByteBuffer, u: ByteBuffer, v: ByteBuffer,
         yRow: Int, uvRow: Int, uvStep: Int,
     ): Boolean
+
+    // A film that is being made: see [Recording]. `which` of order():
+    const val JOB = 0
+    const val BITS = 1
+    const val RATE = 2
+    const val PER = 3
+    const val GAP = 4
+    const val PROFILE = 5
+    const val MATRIX = 6
+    @JvmStatic external fun order(memory: Long, seat: Int, which: Int): Int
+
+    /** What the next picture is: 0, 1 if a film is to be able to begin at it, END, NONE or DAMAGED. */
+    @JvmStatic external fun shot(memory: Long, seat: Int): Int
+    @JvmStatic external fun shotEpoch(memory: Long, seat: Int): Int
+    @JvmStatic external fun shotTime(memory: Long, seat: Int): Long
+    @JvmStatic external fun shotDone(memory: Long, seat: Int)
+    @JvmStatic external fun fill(memory: Long, seat: Int, y: ByteBuffer, u: ByteBuffer, v: ByteBuffer, yRow: Int, uvRow: Int, uvStep: Int): Boolean
+
+    /** A piece for Windows. 0: there is no room for it now, -1: there never is. */
+    @JvmStatic external fun give(memory: Long, seat: Int, kind: Int, epoch: Int, us: Long, data: ByteBuffer?, at: Int, bytes: Int): Int
 }
 
 /**
- * Decodes for Windows: H.264, with the decoders of the phone. Each film has a thread and a decoder of its own, for as long as a
- * program in Windows has it.
+ * Decodes and encodes for Windows: H.264, with what the phone has for it. Each film has a thread and a codec of its own, for as
+ * long as a program in Windows has it.
  */
 class Films {
     private var hall: Hall? = null
 
-    /** "F 1", with the memory: a program wants to see a film for the first time. On a thread of the link, as gone(). */
+    /** "F 1", with the memory: a program wants to see or to make a film for the first time. On a thread of the link, as gone(). */
     fun take(descriptor: FileDescriptor?) {
         val fd = descriptor?.let { d -> ParcelFileDescriptor.dup(d).detachFd().also { Os.close(d) } } ?: return
         gone()
         val memory = Reel.open(fd)
-        if (memory != 0L) hall = Hall(memory) else Log.w(TAG, "not the memory it should be")
+        if (memory != 0L) hall = Hall(memory) else Log.w(FILMS, "not the memory it should be")
     }
 
     /** The connection to Windows has ended. */
@@ -107,12 +130,14 @@ private class Hall(private val memory: Long) {
                 val turn = Reel.turn(memory, Reel.ALL)
                 for (seat in 0 until Reel.SEATS) {
                     val size = Reel.serve(memory, seat)
-                    if (size != 0L) films.execute { Show(memory, seat, (size shr 32).toInt(), size.toInt(), ::closes).run() }
+                    if (size == 0L) continue
+                    val width = (size shr 32).toInt()
+                    films.execute { (if (Reel.order(memory, seat, Reel.JOB) == 1) Recording(memory, seat, width, size.toInt(), ::closes) else Show(memory, seat, width, size.toInt(), ::closes)).run() }
                 }
                 Reel.sleep(memory, Reel.ALL, turn, 600_000)
             }
             films.shutdown()
-            while (!films.awaitTermination(1, TimeUnit.MINUTES)) Log.w(TAG, "a decoder does not end")
+            while (!films.awaitTermination(1, TimeUnit.MINUTES)) Log.w(FILMS, "a codec does not end")
             synchronized(lock) { Reel.close(memory) }
         }
     }
@@ -124,45 +149,110 @@ private class Hall(private val memory: Long) {
     }
 }
 
-/** One film. Everything but the decoder's own calls happens in run(). */
-private class Show(private val memory: Long, private val seat: Int, private val width: Int, private val height: Int, private val closes: () -> Boolean) {
-    private class Output(val index: Int, val time: Long, val bytes: Int, val last: Boolean)
+/** What a film has while it is being shown or made. Everything but the codec's own calls happens in run(). */
+internal abstract class Work(protected val memory: Long, protected val seat: Int, protected val width: Int, protected val height: Int, private val closes: () -> Boolean) {
+    protected class Output(val index: Int, val at: Int, val bytes: Int, val time: Long, val flags: Int) {
+        val last get() = flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+    }
 
-    private val lock = Any()
-    private val inputs = ArrayDeque<Int>()
-    private val outputs = ArrayDeque<Output>()
+    protected val lock = Any()
+    protected val inputs = ArrayDeque<Int>()
+    protected val outputs = ArrayDeque<Output>()
     private var broken: Exception? = null
+    /** Released in the end. */
+    protected var codec: MediaCodec? = null
 
-    private val film = Reel.film(memory, seat)
+    protected val film = Reel.film(memory, seat)
     private val calls = HandlerThread("film calls").apply { start() }
-    private val handler = Handler(calls.looper)
-    /** Pieces that the decoder has had since it began anew. */
-    private var inside = 0
-    private var epoch = 0
-    /** For the log: how many pictures Windows has got, and how long it took to copy them. */
-    private var pictures = 0
-    private var copying = 0L
+    protected val handler = Handler(calls.looper)
+    protected var epoch = 0
+    /** Of the pieces or pictures that the codec has had since it began anew. */
+    protected var inside = 0
+    /** For the log: how many pictures there were, and how long it took to copy them. */
+    protected var pictures = 0
+    protected var copying = 0L
 
-    private fun isWanted() = !closes() && Reel.film(memory, seat) == film
+    protected fun isWanted() = !closes() && Reel.film(memory, seat) == film
 
     fun run() {
-        var codec: MediaCodec? = null
         try {
             if (Reel.isBegun(memory, seat)) throw IOException("it was begun by an app that is gone")
-            codec = open()
-            Reel.state(memory, seat, true)
-            decode(codec)
+            work(open().also { codec = it })
         } catch (e: Exception) { // CodecException, IllegalStateException, and what is not as it should be
-            Log.w(TAG, "film $film, $width x $height", e)
+            Log.w(FILMS, "film $film, $width x $height", e)
             Reel.state(memory, seat, false)
             while (isWanted()) Reel.sleep(memory, seat, Reel.turn(memory, seat), 1000)
         } finally {
             runCatching { codec?.release() }
             calls.quit()
             calls.join()
-            if (pictures > 0) Log.i(TAG, "film $film ends: $pictures pictures, ${copying / pictures / 1000} us for each to copy")
+            if (pictures > 0) Log.i(FILMS, "film $film ends: $pictures pictures, ${copying / pictures / 1000} us for each to copy$more")
             Reel.leave(memory, seat)
         }
+    }
+
+    protected abstract fun open(): MediaCodec
+    /** Until it is not wanted any more. */
+    protected abstract fun work(codec: MediaCodec)
+    protected open val more = ""
+
+    protected fun check() = synchronized(lock) { broken }?.let { throw it }
+
+    /** Calls from before are still on their way, for buffers that are not ours any more. */
+    protected fun forget() {
+        val done = CountDownLatch(1)
+        handler.post(done::countDown)
+        done.await()
+        synchronized(lock) {
+            inputs.clear()
+            outputs.clear()
+        }
+        inside = 0
+    }
+
+    /** For another codec, after one that has broken. */
+    protected fun renew() {
+        forget()
+        synchronized(lock) { broken = null }
+    }
+
+    protected open fun changed(format: MediaFormat) = Unit
+
+    protected inner class Calls : MediaCodec.Callback() {
+        override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = add { inputs.add(index) }
+        override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) =
+            add { outputs.add(Output(index, info.offset, info.size, info.presentationTimeUs, info.flags)) }
+        override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) = add { broken = e }
+        override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) = add { changed(format) }
+
+        private fun add(what: () -> Unit) {
+            synchronized(lock, what)
+            Reel.wake(memory, seat)
+        }
+    }
+
+    companion object {
+        const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
+
+        /** The phone's decoders or encoders, its first choice for this size first. */
+        fun codecs(encoders: Boolean, width: Int, height: Int) = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { c -> c.isEncoder == encoders && c.supportedTypes.any { it.equals(MIME, true) } }
+            .sortedBy { if (it.getCapabilitiesForType(MIME).videoCapabilities?.isSizeSupported(width, height) == true) 0 else 1 }
+    }
+}
+
+/** One film that is being shown. */
+private class Show(memory: Long, seat: Int, width: Int, height: Int, closes: () -> Boolean) : Work(memory, seat, width, height, closes) {
+    override fun work(codec: MediaCodec) {
+        Reel.state(memory, seat, true)
+        decode(codec)
+    }
+
+    /** The decoder forgets everything that it has had. */
+    private fun restart(codec: MediaCodec) {
+        codec.flush()
+        forget()
+        codec.start()
     }
 
     private fun decode(codec: MediaCodec) {
@@ -176,7 +266,7 @@ private class Show(private val memory: Long, private val seat: Int, private val 
                 ends = false
                 restart(codec)
             }
-            synchronized(lock) { broken }?.let { throw it }
+            check()
             var worked = false
             if (Reel.hasRoom(memory, seat)) {
                 if (ends) {
@@ -247,31 +337,13 @@ private class Show(private val memory: Long, private val seat: Int, private val 
         codec.releaseOutputBuffer(o.index, false)
     }
 
-    /** Forgets everything that it has had. */
-    private fun restart(codec: MediaCodec) {
-        codec.flush()
-        // Calls from before are still on their way, for buffers that are not ours any more.
-        val done = CountDownLatch(1)
-        handler.post(done::countDown)
-        done.await()
-        synchronized(lock) {
-            inputs.clear()
-            outputs.clear()
-        }
-        inside = 0
-        codec.start()
-    }
-
     /** The phone's first choice for this size, or the next one that takes it. */
-    private fun open(): MediaCodec {
+    override fun open(): MediaCodec {
         val format = MediaFormat.createVideoFormat(MIME, width, height)
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (width * height * 3 / 4).coerceIn(1 shl 19, 4 shl 20))
-        val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            .filter { c -> !c.isEncoder && c.supportedTypes.any { it.equals(MIME, true) } }
-            .sortedBy { if (it.getCapabilitiesForType(MIME).videoCapabilities?.isSizeSupported(width, height) == true) 0 else 1 }
         var why: Exception? = null
-        for (info in all) {
+        for (info in codecs(false, width, height)) {
             val codec = try {
                 MediaCodec.createByCodecName(info.name)
             } catch (e: Exception) {
@@ -282,31 +354,14 @@ private class Show(private val memory: Long, private val seat: Int, private val 
                 codec.setCallback(Calls(), handler)
                 codec.configure(format, null, null, 0)
                 codec.start()
-                Log.i(TAG, "film $film, $width x $height: ${info.name}")
+                Log.i(FILMS, "film $film, $width x $height: ${info.name}")
                 return codec
             } catch (e: Exception) {
-                Log.w(TAG, "film $film: not with ${info.name}: $e")
+                Log.w(FILMS, "film $film: not with ${info.name}: $e")
                 why = e
                 codec.release()
             }
         }
         throw IOException("no decoder", why)
-    }
-
-    private inner class Calls : MediaCodec.Callback() {
-        override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = add { inputs.add(index) }
-        override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) =
-            add { outputs.add(Output(index, info.presentationTimeUs, info.size, info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0)) }
-        override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) = add { broken = e }
-        override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) = Unit // each picture says itself how it is
-
-        private fun add(what: () -> Unit) {
-            synchronized(lock, what)
-            Reel.wake(memory, seat)
-        }
-    }
-
-    private companion object {
-        const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
     }
 }

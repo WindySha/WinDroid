@@ -16,7 +16,7 @@ OUT="$HERE/../../work/build/tests/$(basename "$DIR")/out"  # one for each direct
 accept=0
 [ "${1:-}" = --accept ] && accept=1 && shift
 names=("$@")
-[ $# -gt 0 ] || names=(boot app forward trap poplist keyed stack view wait port promise views remote window refresh messages queue touch readers buttons sinks fingers net socks stranger wfp phone nlm wifi devquery devices devrace camera movie consent sound console security acting rights programs loglimit outside trace disk cpu crypt saved position path setting token hive keys regnotify oplock states quirk protect jit transaction link names apps full journal index regrace cells job budget com critical ends leave killed dwm shared m4 quota torn gpu chain cmd32 saved32 io32 trap32 fault32 code32 cache32 threads32 port32 promise32 views32 window32 net32 socks32 crypt32 float32 vector32 crc32 sweep forward32 camera32 movie32 tls https https32 arch)
+[ $# -gt 0 ] || names=(boot app forward trap poplist keyed stack view wait port promise views remote window refresh messages queue touch readers buttons sinks fingers net socks stranger wfp phone nlm wifi motion devquery devices devrace camera movie filming consent sound console security acting rights programs loglimit outside sizes trace disk cpu crypt saved position path setting token hive keys regnotify oplock states quirk protect jit transaction link names apps full journal index regrace cells job budget com critical ends leave killed dwm shared m4 quota torn gpu chain cmd32 saved32 io32 trap32 fault32 code32 cache32 threads32 port32 promise32 views32 window32 net32 socks32 crypt32 float32 vector32 crc32 sweep forward32 camera32 movie32 filming32 tls https https32 arch)
 journal="$DIR/$WINROOT/Windows/System32/config/POCKETNT.JOURNAL"
 mkdir -p "$OUT" "$WANT"
 
@@ -326,6 +326,8 @@ one() {
         wifi) local in="$DIR/$WINROOT/t/wifi.in"
               on_device ": > $in"
               VARS="POCKETNT_WIFI=1 POCKETNT_SCREEN_SIZE=1440x2560 POCKETNT_INPUT=$in" run 30 --system 'C:\t\wifi.exe' ;;
+        # Made-up readings, in answer to what the program says; no sensor of the device is used.
+        motion) DIR="$DIR" WINROOT="$WINROOT" python3 -I "$HERE/motion.py" | adb -s "$SERIAL" shell -T sh ;;
         # Under the name of the settings, for they must be in front.
         join) local t="$DIR/$WINROOT/t"
               on_device ": > $t/wifi.in; cp $t/join.exe $t/SystemSettings.Phone.exe"
@@ -348,6 +350,7 @@ one() {
                   VARS="POCKETNT_LOG_LIMIT=1" run 20 'C:\t\loglimit.exe' 2 100; limits
                   run 60 'C:\t\loglimit.exe' 4 4000; limits ;;
         outside) outside ;;
+        sizes) for size in 1080x2400 1440x2560; do echo "--- $size"; VARS="POCKETNT_SCREEN_SIZE=$size" run 20 --system 'C:\t\sizes.exe'; done ;;
         sweep) sweep ;;
         devrace) run 60 --system 'C:\t\devrace.exe' ;;
         devices) export VARS="POCKETNT_WIFI=0"; run 60 --system 'C:\t\devices.exe'; echo '--- as the user'; run 20 'C:\t\devices.exe'; unset VARS ;;
@@ -362,6 +365,10 @@ one() {
         # A film without a decoder.
         movie | movie32) "$HERE/movie.py" "$OUT/film.mp4"; adb -s "$SERIAL" push "$OUT/film.mp4" "$DIR/$WINROOT/t/" > /dev/null 2>&1
                          VARS="POCKETNT_VIDEO=pattern" run 30 "C:\\t\\$1.exe" 'C:\t\film.mp4' ;;
+        # And one that is made, by the phone and, when that cannot do it, by Windows.
+        filming | filming32) VARS="POCKETNT_VIDEO=pattern" run 30 "C:\\t\\$1.exe"
+                             echo '--- refused'; VARS="POCKETNT_VIDEO=refused" run 60 "C:\\t\\$1.exe" windows
+                             on_device "rm -f $DIR/$WINROOT/t/made.mp4" ;;
         camera32) VARS="POCKETNT_CAMERA=pattern" run 30 'C:\t\camera32.exe' ;;
         consent) VARS="POCKETNT_CAMERA=pattern" run 30 'C:\t\consent.exe' ;;
         sound) sound ;;

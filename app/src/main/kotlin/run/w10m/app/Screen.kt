@@ -59,13 +59,17 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     @Volatile private var frame: Frame? = null
     @Volatile private var hdrRequested = false
     @Volatile private var currentSurface: Surface? = null
+    @Volatile private var targetWidth = Session.WIDTH
+    @Volatile private var targetHeight = Session.HEIGHT
+    @Volatile private var pendingWidth = Session.WIDTH
+    @Volatile private var pendingHeight = Session.HEIGHT
     /** What has changed since it was drawn last; empty: nothing, and nobody is about to draw. Its own lock. */
     private val changed = Rect()
     private val stats = Stats()
 
     init {
-        // Keep the backing surface at 1440x2560 so view resizes while the picture is still do not blur it.
-        holder.setFixedSize(Session.WIDTH, Session.HEIGHT)
+        // Keep the backing surface at the active resolution so view resizes while the picture is still do not blur it.
+        holder.setFixedSize(targetWidth, targetHeight)
         holder.setFormat(PixelFormat.RGBX_8888)
         holder.addCallback(this)
         isFocusable = true
@@ -85,9 +89,26 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
         }
     }
 
+    /** Updates the backing surface and aspect ratio for the active Windows resolution. */
+    fun setResolution(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        pendingWidth = w
+        pendingHeight = h
+        if (w == targetWidth && h == targetHeight) return
+        targetWidth = w
+        targetHeight = h
+        holder.setFixedSize(w, h)
+        requestLayout()
+    }
+
     /** The frame is new, or this part of it has changed. From any thread; changes that come faster than the display are drawn once. */
     fun show(f: Frame, part: Rect? = null) {
         frame = f
+        if (f.width != pendingWidth || f.height != pendingHeight) {
+            pendingWidth = f.width
+            pendingHeight = f.height
+            post { setResolution(f.width, f.height) }
+        }
         synchronized(changed) {
             val idle = changed.isEmpty
             if (part == null) changed.set(0, 0, f.width, f.height) else changed.union(part)
@@ -98,8 +119,8 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     /** As large as the parent allows in the shape of the phone's screen. */
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         val (w, h) = MeasureSpec.getSize(widthSpec) to MeasureSpec.getSize(heightSpec)
-        val scale = minOf(w.toFloat() / Session.WIDTH, h.toFloat() / Session.HEIGHT)
-        setMeasuredDimension((Session.WIDTH * scale).roundToInt(), (Session.HEIGHT * scale).roundToInt())
+        val scale = minOf(w.toFloat() / targetWidth, h.toFloat() / targetHeight)
+        setMeasuredDimension((targetWidth * scale).roundToInt(), (targetHeight * scale).roundToInt())
     }
 
     private fun draw() {
@@ -146,6 +167,7 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val f = frame ?: return true
+        if (width <= 0 || height <= 0) return true
         val changed = when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> 'd'
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> 'u'

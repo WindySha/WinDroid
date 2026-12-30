@@ -97,6 +97,53 @@ impl Planes<'_> {
     }
 }
 
+/// The same three planes the other way round: where an encoder of Android wants a picture. The second and third may lie in each
+/// other, so they cannot be slices.
+pub struct Room {
+    pub y: (*mut u8, usize),
+    pub u: (*mut u8, usize),
+    pub v: (*mut u8, usize),
+    pub y_row: i32,
+    pub uv_row: i32,
+    pub uv_step: i32,
+}
+
+impl Room {
+    /// From NV12 without gaps, as copy() makes it. false if there is not so much room.
+    ///
+    /// # Safety
+    /// The planes are memory that nobody else uses, as large as they say.
+    pub unsafe fn fill(&self, width: usize, height: usize, from: &[u8]) -> bool {
+        let number = |n: i32| usize::try_from(n).ok().filter(|n| *n <= 65536);
+        let (Some(y_row), Some(uv_row), Some(step)) = (number(self.y_row), number(self.uv_row), number(self.uv_step)) else { return false };
+        if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 || from.len() != width * height * 3 / 2 || !(1..=2).contains(&step) {
+            return false;
+        }
+        let used = (width / 2 - 1) * step + 1;
+        let whole = y_row >= width && uv_row >= used && self.y.1 >= y_row * (height - 1) + width && self.u.1.min(self.v.1) >= uv_row * (height / 2 - 1) + used;
+        if !whole {
+            return false;
+        }
+        let (light, colour) = from.split_at(width * height);
+        for (row, from) in light.chunks_exact(width).enumerate() {
+            std::ptr::copy_nonoverlapping(from.as_ptr(), self.y.0.add(row * y_row), width);
+        }
+        let (u, v) = (self.u.0, self.v.0);
+        for (row, from) in colour.chunks_exact(width).enumerate() {
+            let (u, v) = (u.add(row * uv_row), v.add(row * uv_row));
+            if step == 2 && u as usize + 1 == v as usize {
+                std::ptr::copy_nonoverlapping(from.as_ptr(), u, width); // the same as ours
+            } else {
+                for (n, pair) in from.chunks_exact(2).enumerate() {
+                    *u.add(n * step) = pair[0];
+                    *v.add(n * step) = pair[1];
+                }
+            }
+        }
+        true
+    }
+}
+
 fn light_limited(v: u8) -> u8 {
     (16 + ((v as u16 * 220 + 128) >> 8)) as u8
 }
@@ -113,6 +160,29 @@ mod tests {
         assert_eq!([0, 128, 255].map(light_limited), [16, 126, 235]);
         assert_eq!([0, 128, 255].map(colour_limited), [16, 128, 240]);
         assert!((1..=255).all(|v| light_limited(v) >= light_limited(v - 1) && colour_limited(v) >= colour_limited(v - 1)));
+    }
+
+    /// What fill() puts into every layout comes out of it again, and nothing is written behind the last sample.
+    #[test]
+    fn into_every_layout() {
+        let (w, h) = (70usize, 6usize);
+        let from: Vec<u8> = (0..w * h * 3 / 2).map(|n| (n * 7 % 251) as u8).collect();
+        for (y_row, uv_row, step, u_at, v_at) in [(70usize, 70usize, 2usize, 0usize, 1usize), (96, 96, 2, 0, 1), (96, 96, 2, 1, 0), (80, 40, 1, 0, 300), (70, 35, 1, 300, 0)] {
+            let mut y = vec![0u8; y_row * (h - 1) + w + 1];
+            let used = uv_row * (h / 2 - 1) + (w / 2 - 1) * step + 1;
+            let mut uv = vec![0u8; u_at.max(v_at) + used + 1];
+            let at = uv.as_mut_ptr();
+            let mut room = unsafe {
+                Room { y: (y.as_mut_ptr(), y.len() - 1), u: (at.add(u_at), used), v: (at.add(v_at), used), y_row: y_row as i32, uv_row: uv_row as i32, uv_step: step as i32 }
+            };
+            assert!(unsafe { room.fill(w, h, &from) });
+            assert_eq!((y[y.len() - 1], uv[uv.len() - 1]), (0, 0));
+            let mut to = vec![0u8; from.len()];
+            Planes::new(w as i32, h as i32, &y, &uv[u_at..][..used], &uv[v_at..][..used], y_row as i32, uv_row as i32, step as i32, Range::Limited).unwrap().copy(&mut to);
+            assert_eq!(from, to);
+            room.v.1 -= 1;
+            assert!(!unsafe { room.fill(w, h, &from) });
+        }
     }
 
     /// The same picture in every layout that Android may choose gives the same NV12, and nothing behind the last sample is read.

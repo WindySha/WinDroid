@@ -271,8 +271,9 @@ bool Memory::LookupAotBlock(u64 location, jit::AotBlockView& out) {
     const u32 first_page = pc >> 12;
     const u32 last_page = (pc + std::max<u32>(out.guest_size, 1) - 1) >> 12;
     for (u32 pg = first_page; pg <= last_page; ++pg)
-        g_code_pages[pg >> 6].fetch_or(1ull << (pg & 63), std::memory_order_relaxed);
-    return true;
+        g_code_pages[pg >> 6].fetch_or(1ull << (pg & 63));
+    // Whoever changed the code before these marks did not see that this translator is about to have it.
+    return !aot_code_changed(pc, out.guest_size);
 }
 
 void Memory::ExceptionRaised(u32 pc, jit::Exception e) {

@@ -168,7 +168,7 @@ and the app got 800706BA. Now it returns INVALID_PARAMETER (`src/nt/pnp.cpp`), a
 | Default settings of MediaCapture | The default is sound and pictures. There is a microphone since 0.7.10 (section 14); "Camera+" still asks for pictures only |
 | Which way the phone is held | Windows gets no orientation sensor, see the end of section 11 |
 | CameraCaptureUI | Not tried. (MFCaptureEngine works: Windows' own Camera takes its photos with it) |
-| Full-size photos, a fixed 30 pictures | Later. Video recording: section 14 |
+| Full-size photos, a fixed 30 pictures | Later. Video recording: sections 14 and 16 |
 | One irregularity of the test package | After a direct use of Media Foundation had failed, the test package went to the background and was ended by the system 5 seconds later (it did not complete its suspension in time). When left after a preview, it was suspended normally. [inferred] The test package itself did not clean up; this was not cleared up |
 
 ## Measured in the merged Android app (2026-12-27, virtual machine)
@@ -288,7 +288,12 @@ that Windows loads only at that moment, and the library was not there.
   do not begin with 0, so services.exe seems to stop at the first number that is missing. [the list is measured, the reason inferred]
 - Now the kernel gives SensorService's triggers the numbers from 0 on before Windows starts (`count_triggers`, `src/registry.cpp`), also
   on a drive that is installed already. The service starts, and the access violation is gone, with BAADF00D, too. [measured]
-- **Still so**: bssvc, bthserv, EFS, lfsvc, NetSetupSvc, SEMgrSvc and wehsvc have the same gap (bthserv and NetSetupSvc are disabled
+- The same is done for EFS (Action Center asks it each time it opens or closes) and for bssvc, the service for the notifications and
+  background tasks of Windows Phone 8 apps. Its client, BNSClient.dll, got 800706D9 (no such interface) before. Now the service starts
+  when it is asked and answers after 80 ms; it does not start by itself, and there is no process more. [measured on the VM] An
+  app that asks it for the phone's id gets an error all the same: the id would come from the firmware's variable `DeviceID`. This
+  kernel leaves that out on purpose, because content protection in mf.dll asks for the same id. [from names and import tables]
+- **Still so**: bthserv, lfsvc, NetSetupSvc, SEMgrSvc and wehsvc have the same gap (bthserv and NetSetupSvc are disabled
   anyway). Nobody has tried what happens when the others start, so they are left alone. The image builder still makes the gap.
 
 So that the next log says more: the lines about an exception name the library and the callers now, and the last four are written once more
@@ -328,7 +333,7 @@ Two more faults came to light with it:
   came, none were asked for, and after 2 s the camera rested. They stay now. The test `camera32` has a line for it: of 8 pictures
   asked for before the change 1 came with the old library, and all 8 with the new one. [measured]
 
-**How many pictures a second.** Windows encodes videos in software, and Camera is an ARM32 program, so the encoder is translated. In the virtual
+**How many pictures a second, with Windows' own encoder.** (Since 0.7.10-beta4 the phone encodes: section 16.) That one works in software, and Camera is an ARM32 program, so the encoder is translated. In the virtual
 machine 96 % of the processor time of a recording is translated code, spread over more than ten threads. [measured; that most of it is the encoder is
 inferred] The largest size of 16:9 is Camera's default. Measured, pictures a second in the finished video:
 
@@ -340,7 +345,7 @@ inferred] The largest size of 16:9 is Camera's default. Measured, pictures a sec
 
 - Naming 15 pictures a second for 1920x1080 does not change what Camera takes by default. [measured, and taken back] Without the large sizes
   Camera would take 1280x720, but its photos in 16:9 would shrink to that, too, as both come from the same list; so they stay.
-- An encoder of our own that uses the phone's would solve it. That is not done.
+- An encoder of our own that uses the phone's solves it: section 16.
 
 Watching the videos in Windows: section 15.
 
@@ -383,7 +388,7 @@ Measured with a film of 12 s, 1920x1080, 30 pictures a second, in Movies & TV; i
 | Virtual machine, 2 cores, first film | stops after 4 s (34) | to the end, one pause of 3 s (46) |
 
 "Before" is a version of our decoder that began with 15 pictures a second and then waited for Windows to ask for fewer. "Now" was counted shortly
-before the last small change; with the final build the film was played to the end once more on the Pixel, without a count. Camera's own recordings have 5 to 10 pictures a second and lose few.
+before the last small change; with the final build the film was played to the end once more on the Pixel, without a count. Camera's own recordings had 5 to 10 pictures a second then and lost few.
 
 **What was tried.** [measured] In the virtual machine: small pictures in Photos and File Explorer; playing, pausing, jumping and playing again in Photos;
 Camera's look-back; a film with B-frames, one that has to be turned, one whose player was killed in the middle. On a Pixel 10: a recording
@@ -392,3 +397,39 @@ exactly together was not measured. The tests `movie` and `movie32` read a film
 from the beginning, after a jump, with small and with fewer pictures; there the kernel's host only pretends to decode (`POCKETNT_VIDEO=pattern`).
 
 **What is left.** WMV does not play. H.265 was not tried, nor were videos in Edge. A film that the phone cannot decode ends with an error.
+
+## 16. The phone encodes Camera's videos (0.7.10)
+
+`pntvideo.dll` has a second class, an encoder: NV12 in, H.264 out (`driver/video/encoder.cpp`). It uses the seats and the shared memory of
+section 15 the other way round: Windows' pictures go to the app, which encodes them with MediaCodec (`Recordings.kt`), and the pieces come back.
+Windows' own encoder, `mfh264enc.dll`, stays registered and unchanged.
+
+**How Media Foundation finds it.** By `Transforms\PreferredByOutputType`, for 64-bit programs and, below `Classes\WowAA32Node`, for 32-bit
+ones. [read in mfplat.dll and mfreadwrite.dll] If the encoder that is named there does not accept the type of the output, the next one is taken. So ours
+begins at the phone as soon as it learns that type, and refuses it if the phone cannot do it: then Windows encodes as before. [measured with a
+phone that is only pretended, `POCKETNT_VIDEO=refused`; no real phone refused]
+
+**The parameter sets come too late at the phone.** Windows wants them with the type of the output, before the first picture; Android's encoders tell
+them only after one. So an encoder gets one picture that nobody sees, tells its sets and is released, and a second one makes the film. With
+`stop()` and a new start of the same encoder the film began with pictures that refer to the one that nobody has: in the virtual machine the
+first picture that a film can begin at was number 30. [measured] For the same reason a new encoder is made after the end of a film; `flush()` there ended
+in an error on the Pixel. [measured]
+
+**How many pictures a second.** Camera, films of 4 to 14 s, pictures a second in the finished file [measured]:
+
+| | Windows' encoder (section 14) | The phone's |
+|---|---|---|
+| Pixel 10, 1920x1080, the camera gives 30 | 5 to 6 (light not noted) | 20 |
+| Pixel 10, 1920x1080, in the dark | not measured | 15 |
+| Pixel 10, 1280x720, in the dark | 10 (light not noted) | 14 |
+| Virtual machine, 1280x720 | 19 | 20 to 29 |
+
+- In the dark the phone's camera exposes for 67 ms, so it gives no more than 15; our app allows it that, for the light. The 20 are from a test build that
+  did not allow it. What holds that one at 20 instead of 30 was not looked into.
+- The Pixel was at thermal status 1. Bit rate and colour matrix are what Camera asks for; a picture that a film can begin at comes every 30.
+
+**What was tried.** [measured] In the virtual machine: recording with a pause, leaving Camera while it records and recording again, playing the film to its end in
+Photos. On the Pixel: the films of the table, and playing that of 1920x1080 to its end in Photos. The Pixel saw a dark room only, so its colours were
+compared roughly; in the virtual machine they are right. The tests `filming` and `filming32` make films with Media Foundation's writer, 1920x1080 and
+1000x600, and read them back: each piece is that of its picture, at its time, also with gaps between the rows; and a film by Windows' encoder.
+Not tried: other phones, hours of recording, whether sound and pictures are exactly together.
