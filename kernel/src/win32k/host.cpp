@@ -5,7 +5,7 @@
 // stream socket, to the same user only. Everything is lines of text:
 //
 //   to the display:   f <width> <height> <stride> <header>   first, with the frame's descriptor
-//                     d <x> <y> <width> <height>             this part of the frame is new
+//                     d <x> <y> <width> <height>             this part of the frame is new; a fifth number: its kFrameFormat*, if not 0
 //                     i <x> <y> <width> <height>             where the caret is; zeros: none
 //                     n <count>                              visible top-level windows
 //                     p <text>                               the clipboard's text (\n, \\ escaped)
@@ -79,9 +79,7 @@ namespace {
 struct FrameHeader {
     u32 magic, width, height, stride;
     std::atomic<u64> frames;
-    std::atomic<u32> format;
-    u32 pad;
-    std::atomic<u64> last_hdr_direct_100ns;
+    std::atomic<u32> format;  // kFrameFormat*
 };
 
 u8* g_frame = nullptr;  // the screen's
@@ -599,7 +597,6 @@ bool signalled(const char16_t* event) {
     const char* path = write_file ? std::getenv("POCKETNT_SCREEN") : nullptr;
     auto* h = reinterpret_cast<FrameHeader*>(g_frame);
     u64 written = 0, last_drawn = 0;
-    u32 last_format = kFrameFormatBgra8;
     pid_t loader = -1, lsass = -1, logon = -1;
     bool unwritten = false;
     Outside outside;
@@ -671,16 +668,14 @@ bool signalled(const char16_t* event) {
         for (auto& c : all)
             for (auto& l : own[c.get()]) say(*c, l);
         if (!dirty.empty()) {
-            const u32 fmt = h->format.load(std::memory_order_acquire);
-            if (fmt != last_format) {
-                last_format = fmt;
-                say(numbers('F', {static_cast<i32>(fmt)}));
-            }
             h->width = static_cast<u32>(g_w);
             h->height = static_cast<u32>(g_h);
             h->stride = static_cast<u32>(g_w * 4);
             h->frames.fetch_add(1, std::memory_order_release);
-            say(numbers('d', {dirty.left, dirty.top, dirty.width(), dirty.height()}));
+            // With a fifth number if the pixels are not BGRA8: each line has it, so an app that connects later knows it as well.
+            const i32 format = static_cast<i32>(h->format.load(std::memory_order_acquire));
+            say(format == kFrameFormatBgra8 ? numbers('d', {dirty.left, dirty.top, dirty.width(), dirty.height()})
+                                            : numbers('d', {dirty.left, dirty.top, dirty.width(), dirty.height(), format}));
             unwritten = true;
         }
         for (auto& l : lines) say(l);

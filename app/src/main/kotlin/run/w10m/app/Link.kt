@@ -13,8 +13,10 @@ import java.nio.channels.FileChannel
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
-/// The kernel's screen: memory it shares, with 4 bytes for a pixel (BGRA8 when format == 0, R10G10B10A2 PQ when format == 1),
-/// and lines that are `stride` bytes apart.
+/**
+ * The kernel's screen: memory it shares, with 4 bytes for a pixel, and lines that are `stride` bytes apart. Blue comes first, or
+ * with FORMAT_RGB10A2_PQ (only while Windows runs with HDR) red, with 10 bits for a colour: BT.2020 by the PQ curve.
+ */
 class Frame(val width: Int, val height: Int, val stride: Int, val memory: ByteBuffer, @Volatile var format: Int = FORMAT_BGRA8) {
     init {
         require(width > 0 && height > 0 && stride >= width * 4 && memory.isDirect && memory.capacity() >= stride.toLong() * height) { "a frame of $width x $height" }
@@ -234,10 +236,9 @@ class Link(private val name: String, private var width: Int, private var height:
     private fun map(line: String, descriptor: FileDescriptor) {
         val (width, height, stride, start) = line.split(" ").drop(1).map { it.toInt() }
         try {
-            val ch = FileInputStream(descriptor).channel
-            val need = start + stride.toLong() * height
-            val sdr = ch.map(FileChannel.MapMode.READ_ONLY, start.toLong(), stride.toLong() * height)
-            Frame(width, height, stride, sdr).let {
+            val all = FileInputStream(descriptor).channel.map(FileChannel.MapMode.READ_ONLY, 0, start + stride.toLong() * height)
+            all.position(start)
+            Frame(width, height, stride, all.slice()).let {
                 frame = it
                 listener.onFrame(it, null)
             }
@@ -248,11 +249,10 @@ class Link(private val name: String, private var width: Int, private var height:
 
     private fun take(line: String) {
         when {
-            line.startsWith("F ") -> frame?.let { f ->
-                line.substring(2).trim().toIntOrNull()?.let { f.format = it }
-            }
             line.startsWith("d ") -> frame?.let { f ->
-                val (x, y, w, h) = line.split(" ").drop(1).map { it.toInt() }
+                val numbers = line.split(" ").drop(1).map { it.toInt() }
+                val (x, y, w, h) = numbers
+                f.format = if (numbers.getOrNull(4) == Frame.FORMAT_RGB10A2_PQ) Frame.FORMAT_RGB10A2_PQ else Frame.FORMAT_BGRA8
                 listener.onFrame(f, Rect(x, y, x + w, y + h).apply { if (!intersect(0, 0, f.width, f.height)) setEmpty() })
             }
             line.startsWith("x ") -> listener.onEnded(line != "x 0")
