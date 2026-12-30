@@ -63,9 +63,54 @@ pub unsafe fn copy_row(mut from: *const u8, mut to: *mut u8, n: usize) {
     }
 }
 
+/// From R10G10B10A2 with BT.2020 and PQ (what Windows shows with HDR on) to sRGB, for a window that shows no HDR:
+/// 203 nits are its white, and what is brighter is cut off there.
+pub struct PqToSrgb {
+    /// Of a 10-bit PQ value, with 1 for 203 nits.
+    linear: Vec<f32>,
+    /// Of a linear value from 0 to 1, in 4096 steps.
+    srgb: Vec<u8>,
+}
+
+impl Default for PqToSrgb {
+    fn default() -> Self {
+        let linear = |i: u32| {
+            let p = (i as f64 / 1023.0).powf(4096.0 / (2523.0 * 128.0));
+            let l = ((p - 3424.0 / 4096.0).max(0.0) / (2413.0 / 128.0 - 2392.0 / 128.0 * p)).powf(16384.0 / 2610.0);
+            (l * 10000.0 / 203.0) as f32
+        };
+        let srgb = |i: u32| {
+            let l = i as f64 / 4095.0;
+            let v = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+            (v * 255.0).round() as u8
+        };
+        Self { linear: (0..1024).map(linear).collect(), srgb: (0..4096).map(srgb).collect() }
+    }
+}
+
+impl PqToSrgb {
+    /// One pixel: red in the lowest 10 bits, to red in the lowest 8.
+    pub fn pixel(&self, p: u32) -> u32 {
+        let [r, g, b] = [p, p >> 10, p >> 20].map(|v| self.linear[(v & 1023) as usize]);
+        let out = |l: f32| self.srgb[(l.clamp(0.0, 1.0) * 4095.0 + 0.5) as usize] as u32;
+        out(1.660491 * r - 0.587641 * g - 0.07285 * b)
+            | out(-0.12455 * r + 1.1329 * g - 0.008349 * b) << 8
+            | out(-0.018151 * r - 0.100579 * g + 1.11873 * b) << 16
+            | 0xFF000000
+    }
+
+    /// # Safety
+    /// As for `copy_row`.
+    pub unsafe fn row(&self, from: *const u8, to: *mut u8, n: usize) {
+        for i in 0..n {
+            (to as *mut u32).add(i).write_unaligned(self.pixel((from as *const u32).add(i).read_unaligned()));
+        }
+    }
+}
+
 #[cfg(target_os = "android")]
 mod android {
-    use super::{copy_row, supports_bt2020_pq_extensions, upload_bands, UPLOAD_BAND_ROWS};
+    use super::{copy_row, supports_bt2020_pq_extensions, upload_bands, PqToSrgb, UPLOAD_BAND_ROWS};
     use std::ffi::{c_char, c_void, CStr};
     use std::ptr;
 
@@ -257,13 +302,38 @@ void main() {\n\
     o_color = vec4(c.rgb, 1.0);\n\
 }\n\0";
 
+    // As PqToSrgb: for a window without HDR, while Windows runs with it.
+    const FRAG_SRC_PQ_TO_SRGB: &[u8] = b"#version 300 es\n\
+precision highp float;\n\
+in vec2 v_uv;\n\
+uniform sampler2D u_tex;\n\
+out vec4 o_color;\n\
+void main() {\n\
+    const float m1 = 2610.0 / 16384.0;\n\
+    const float m2 = 2523.0 / 4096.0 * 128.0;\n\
+    const float c1 = 3424.0 / 4096.0;\n\
+    const float c2 = 2413.0 / 4096.0 * 32.0;\n\
+    const float c3 = 2392.0 / 4096.0 * 32.0;\n\
+    vec3 p = pow(texture(u_tex, v_uv).rgb, vec3(1.0 / m2));\n\
+    vec3 lin2020 = pow(max(p - c1, 0.0) / (c2 - c3 * p), vec3(1.0 / m1)) * (10000.0 / 203.0);\n\
+    const mat3 k2020To709 = mat3(\n\
+        1.6604910, -0.1245505, -0.0181508,\n\
+        -0.5876411, 1.1328999, -0.1005789,\n\
+        -0.0728499, -0.0083494, 1.1187297\n\
+    );\n\
+    vec3 v = clamp(k2020To709 * lin2020, 0.0, 1.0);\n\
+    vec3 lo = v * 12.92;\n\
+    vec3 hi = 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055;\n\
+    o_color = vec4(mix(lo, hi, step(vec3(0.0031308), v)), 1.0);\n\
+}\n\0";
+
     struct GlState {
         dpy: EGLDisplay,
         surf: EGLSurface,
         ctx: EGLContext,
         prog: GLuint,
+        /// For frames in PQ; without HDR it is made for the first of them.
         prog_pq: GLuint,
-        hdr_surface: bool,
         vao: GLuint,
         tex: GLuint,
         tex_w: i32,
@@ -339,7 +409,10 @@ void main() {\n\
                 None => { Self::teardown_egl(dpy, surf, ctx); return None; }
             };
             let prog_pq = if hdr {
-                Self::link_program(VERT_SRC, FRAG_SRC_PQ_PASSTHROUGH).unwrap_or(0)
+                match Self::link_program(VERT_SRC, FRAG_SRC_PQ_PASSTHROUGH) {
+                    Some(p) => p,
+                    None => { Self::teardown_egl(dpy, surf, ctx); return None; }
+                }
             } else {
                 0
             };
@@ -355,7 +428,7 @@ void main() {\n\
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
             glUseProgram(prog);
             glBindVertexArray(vao);
-            Some(Self { dpy, surf, ctx, prog, prog_pq, hdr_surface: hdr, vao, tex, tex_w: 0, tex_h: 0, tex_fmt: -1 })
+            Some(Self { dpy, surf, ctx, prog, prog_pq, vao, tex, tex_w: 0, tex_h: 0, tex_fmt: -1 })
         }
 
         unsafe fn link_program(vert_src: &[u8], frag_src: &[u8]) -> Option<GLuint> {
@@ -420,7 +493,13 @@ void main() {\n\
             if width <= 0 || height <= 0 || stride < width.saturating_mul(4) || (stride & 3) != 0 {
                 return -1;
             }
-            let use_pq = self.hdr_surface && self.prog_pq != 0 && format == FRAME_FORMAT_RGB10A2_PQ;
+            let use_pq = format == FRAME_FORMAT_RGB10A2_PQ;
+            if use_pq && self.prog_pq == 0 {
+                match Self::link_program(VERT_SRC, FRAG_SRC_PQ_TO_SRGB) {
+                    Some(p) => self.prog_pq = p,
+                    None => return -1,
+                }
+            }
             let internal_fmt = if use_pq { GL_RGB10_A2 } else { GL_RGBA8 };
             let gl_type = if use_pq { GL_UNSIGNED_INT_2_10_10_10_REV } else { GL_UNSIGNED_BYTE };
             let eff_fmt = if use_pq { FRAME_FORMAT_RGB10A2_PQ } else { 0 };
@@ -488,6 +567,7 @@ void main() {\n\
         gl: Option<GlState>,
         gl_tried: bool,
         cpu_geom: (i32, i32),
+        cpu_pq: Option<PqToSrgb>,
     }
 
     /// `Native.open(Surface, hdr): Long`, 0 if it is gone.
@@ -495,7 +575,7 @@ void main() {\n\
     unsafe extern "system" fn Java_run_w10m_app_Native_open(env: Env, _: *mut c_void, surface: *mut c_void, hdr: u8) -> i64 {
         let anw = ANativeWindow_fromSurface(env, surface);
         if anw.is_null() { return 0; }
-        Box::into_raw(Box::new(WindowState { anw, hdr: hdr != 0, gl: None, gl_tried: false, cpu_geom: (0, 0) })) as i64
+        Box::into_raw(Box::new(WindowState { anw, hdr: hdr != 0, gl: None, gl_tried: false, cpu_geom: (0, 0), cpu_pq: None })) as i64
     }
 
     #[no_mangle]
@@ -550,7 +630,12 @@ void main() {\n\
             for y in top..bottom {
                 let src = from.add(y as usize * stride as usize + left as usize * 4);
                 let dst = (b.bits as *mut u8).add((y as usize * b.stride as usize + left as usize) * 4);
-                copy_row(src, dst, (right - left).max(0) as usize);
+                let n = (right - left).max(0) as usize;
+                if format == FRAME_FORMAT_RGB10A2_PQ {
+                    state.cpu_pq.get_or_insert_with(PqToSrgb::default).row(src, dst, n);
+                } else {
+                    copy_row(src, dst, n);
+                }
             }
         }
         let took = began.elapsed().as_micros() as i32;
@@ -560,7 +645,48 @@ void main() {\n\
 
 #[cfg(test)]
 mod tests {
-    use super::{has_egl_extension, supports_bt2020_pq_extensions, upload_bands, UPLOAD_BAND_ROWS};
+    use super::{has_egl_extension, supports_bt2020_pq_extensions, upload_bands, PqToSrgb, UPLOAD_BAND_ROWS};
+
+    /// sRGB to a pixel in PQ, as the GPU process and the shader for an HDR window do it (ITU-R BT.2408: white is 203 nits).
+    fn to_pq(rgb: [u8; 3]) -> [f64; 3] {
+        let [r, g, b] = rgb.map(|v| v as f64 / 255.0).map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+        [
+            0.627404 * r + 0.329282 * g + 0.0433136 * b,
+            0.069097 * r + 0.91954 * g + 0.0113612 * b,
+            0.0163916 * r + 0.0880132 * g + 0.895595 * b,
+        ]
+        .map(|l| (l * 0.0203).powf(2610.0 / 16384.0))
+        .map(|p| ((3424.0 / 4096.0 + 2413.0 / 128.0 * p) / (1.0 + 2392.0 / 128.0 * p)).powf(2523.0 / 32.0))
+    }
+
+    #[test]
+    fn pq_comes_back_as_srgb() {
+        // From BT.2408, table 1: 203 nits are 58 % PQ. From ST 2084: 100 nits are 0.508, 10000 are 1.
+        assert!((to_pq([255; 3])[1] - 0.5807).abs() < 0.0005, "{:?}", to_pq([255; 3]));
+        let c = PqToSrgb::default();
+        assert!((c.linear[1023] - 10000.0 / 203.0).abs() < 0.01);
+        assert!((c.linear[520] * 203.0 - 100.0).abs() < 1.0, "{}", c.linear[520] * 203.0);
+        assert_eq!(c.linear[0], 0.0);
+
+        let levels = [0u8, 1, 8, 32, 64, 100, 128, 180, 220, 254, 255];
+        for r in levels {
+            for g in levels {
+                for b in levels {
+                    let [x, y, z] = to_pq([r, g, b]).map(|v| (v * 1023.0).round() as u32);
+                    let p = c.pixel(x | y << 10 | z << 20 | 3 << 30).to_le_bytes();
+                    // A step of the 10 bits is about 1 % of the light, also of that which the matrix takes away from another colour.
+                    let light = |v: u8| (v as f64 / 255.0).powf(2.2);
+                    let most = light(r.max(g).max(b));
+                    for (&is, was) in p.iter().zip([r, g, b]) {
+                        assert!(is.abs_diff(was) <= 2 || (light(is) - light(was)).abs() < 0.012 * most, "{p:?} for {:?}", [r, g, b]);
+                        assert!(is.abs_diff(was) <= 2 || r != g || g != b, "{p:?} for the grey {r}");
+                    }
+                    assert_eq!(p[3], 255);
+                }
+            }
+        }
+        assert_eq!(c.pixel(0x3FFFFFFF), 0xFFFFFFFF); // brighter than white
+    }
 
     #[test]
     fn egl_extension_check_is_token_exact() {
