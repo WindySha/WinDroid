@@ -236,7 +236,8 @@ bool gpu_fit() {
 bool dwm_hdr_presented() {
     std::lock_guard lk(g_mu);
     for (auto& [n, l] : g_links) {
-        if (l && l->header && l->header->hdr_enable && l->header->hdr_presented) return true;
+        // One that is lost has shown nothing since: what comes now was drawn without it.
+        if (l && l->header && l->header->hdr_enable && l->header->hdr_presented && l->alive()) return true;
     }
     return false;
 }

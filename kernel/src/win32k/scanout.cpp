@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <condition_variable>
 #include <csignal>
 #include <cstdlib>
@@ -160,7 +159,6 @@ bool flip(const u8* pixels, u32 pitch, i32 w, i32 h, const std::vector<Rect>& pa
         PN_INFO("[display] a picture of %dx%d for a screen of %dx%d", w, h, screen_w(), screen_h());
         return false;
     }
-    const u64 now = interrupt_time_100ns();
     // Single-pass GPU HDR10 path: when dwm.exe's pntgpu compositor promotes its swap chain to
     // FP16 sRGB and encodes BT.2020 PQ right before Present, send it straight to w10m-screen.
     if (g_config.hdr && format == kFrameFormatBgra8 && dwm_hdr_presented()) {
@@ -175,8 +173,9 @@ bool flip(const u8* pixels, u32 pitch, i32 w, i32 h, const std::vector<Rect>& pa
     u32* to = frame_buffer();
     u64 started = flip_stats().on ? interrupt_time_100ns() : 0, changed = 0;
     Rect all;
-    const std::vector<Rect> full_rect{{0, 0, w, h}};
-    for (Rect r : (fmt_changed ? full_rect : parts)) {
+    std::vector<Rect> whole;
+    if (fmt_changed) whole = {{0, 0, w, h}};  // the rest of the screen is in the other format
+    for (Rect r : fmt_changed ? whole : parts) {
         r = intersect(r, Rect{0, 0, w, h});
         if (r.empty()) continue;
         all = unite(all, r);
@@ -202,6 +201,7 @@ bool flip(const u8* pixels, u32 pitch, i32 w, i32 h, const std::vector<Rect>& pa
     if (started) flip_stats().add(started, interrupt_time_100ns(), changed, parts.size(), all);
     auto& c = display_clock();
     std::lock_guard lk(c.mu);
+    u64 now = interrupt_time_100ns();
     c.go_on(refresh_at(now));
     c.coming.push_back({count, refresh_at(now) + 1, time_of(refresh_count(now) + 1)});
     return true;

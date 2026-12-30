@@ -19,12 +19,10 @@
 #include <cstring>
 
 #include "../../driver/common/protocol.hpp"
-#include "../boot.hpp"
 #include "../dcomp/driver.hpp"
 #include "../log.hpp"
 #include "../syscall.hpp"
 #include "dxgk.hpp"
-#include "host.hpp"
 #include "win32k.hpp"
 
 namespace pn::win32k {
