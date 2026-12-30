@@ -380,7 +380,12 @@ class SettingsActivity : Activity() {
             }
             addView(graphics)
             if (supportsHdr10(this@SettingsActivity, display)) {
-                toggle(R.string.hdr_display, R.string.hdr_display_about, session.windows.hdr) { session.windows.hdr = it }
+                toggle(R.string.hdr_display, R.string.hdr_display_about, session.windows.hdr) { on ->
+                    if (session.windows.hdr != on) {
+                        session.windows.hdr = on
+                        askRestartForDisplay()
+                    }
+                }
             }
             heading(R.string.settings_performance)
             toggle(R.string.aot_auto_compile, R.string.aot_auto_compile_about, session.windows.autoCompileAot) { session.windows.autoCompileAot = it }

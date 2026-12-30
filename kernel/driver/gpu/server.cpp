@@ -1594,7 +1594,8 @@ bool prepare_pipeline() {
                     }
                 }
             }
-            key[0].sdr_to_pq = reads_r10 ? 2 : 1;
+            const bool straight_alpha = blend && blend->is.target[0].enable && blend->is.target[0].src == 5;  // D3D11_BLEND_SRC_ALPHA
+            key[0].sdr_to_pq = reads_r10 ? 2 : (straight_alpha ? 3 : 1);
         }
         if (format_of(v->is.format).view == 4) k.alpha_red |= 1u << i;
         if (blend) k.blend[i] = blend->is.target[i];

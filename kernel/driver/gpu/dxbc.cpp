@@ -787,15 +787,16 @@ private:
                 u32 has_a = m_.op(OpFOrdGreaterThan, bt, {a, m_.cf(0.0001f)});
                 u32 inv_a = m_.op(OpSelect, ft, {has_a, m_.op(OpFDiv, ft, {m_.cf(1.0f), m_.op(OpSelect, ft, {has_a, a, m_.cf(1.0f)})}), m_.cf(0.0f)});
                 u32 rgb = m_.op(OpVectorShuffle, v3, {v, v, 0, 1, 2});
+                const bool straight = (key_.sdr_to_pq == 3);
+                u32 unpre = straight ? rgb : m_.op(OpVectorTimesScalar, v3, {rgb, inv_a});
                 u32 y;
                 if (key_.sdr_to_pq == 2) {
                     // dwmcore converts HDR10 ST.2084 PQ -> linear scRGB (1.0 = 80 nits).
                     // Scale back to normalized 10,000-nit PQ domain (80 / 10000 = 0.008) without clipping >1.0.
-                    u32 lin = m_.op(OpVectorTimesScalar, v3, {rgb, inv_a});
-                    y = m_.glsl(NClamp, v3, {m_.op(OpVectorTimesScalar, v3, {lin, m_.cf(0.008f)}), f3(0.0f), f3(1.0f)});
+                    y = m_.glsl(NClamp, v3, {m_.op(OpVectorTimesScalar, v3, {unpre, m_.cf(0.008f)}), f3(0.0f), f3(1.0f)});
                 } else {
-                    // SDR UI: premultiplied sRGB o0.rgb -> linear BT.709 -> BT.2020 (203 nits) -> ST.2084 PQ.
-                    u32 s = m_.glsl(NClamp, v3, {m_.op(OpVectorTimesScalar, v3, {rgb, inv_a}), f3(0.0f), f3(1.0f)});
+                    // SDR UI: sRGB o0.rgb -> linear BT.709 -> BT.2020 (203 nits) -> ST.2084 PQ.
+                    u32 s = m_.glsl(NClamp, v3, {unpre, f3(0.0f), f3(1.0f)});
                     // sRGB EOTF
                     u32 lo = m_.op(OpFMul, v3, {s, f3(1.0f / 12.92f)});
                     u32 hi = pow3_safe(m_.op(OpFMul, v3, {m_.op(OpFAdd, v3, {s, f3(0.055f)}), f3(1.0f / 1.055f)}), 2.4f);
@@ -827,7 +828,7 @@ private:
                 u32 num = m_.op(OpFAdd, v3, {f3(c1), m_.op(OpFMul, v3, {f3(c2), yp})});
                 u32 den = m_.op(OpFAdd, v3, {f3(1.0f), m_.op(OpFMul, v3, {f3(c3), yp})});
                 u32 pq = pow3_safe(m_.op(OpFDiv, v3, {num, den}), m2);
-                u32 out_rgb = m_.op(OpVectorTimesScalar, v3, {pq, a});
+                u32 out_rgb = straight ? pq : m_.op(OpVectorTimesScalar, v3, {pq, a});
                 u32 out_v = m_.op(OpCompositeConstruct, m_.f32(4), {
                     m_.op(OpCompositeExtract, ft, {out_rgb, 0}),
                     m_.op(OpCompositeExtract, ft, {out_rgb, 1}),
