@@ -1,17 +1,17 @@
 name: CRONCH display QA (no Windows image)
 on:
   push:
-    branches: [cronch-0.8.1-qa]
+    branches: [cronch-0.8.1-perf-qa]
     paths: [".github/workflows/cronch-display-qa.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: cronch-0.8.1-qa
+  group: cronch-0.8.1-perf-qa
   cancel-in-progress: false
 jobs:
   qa:
-    if: github.repository == 'crabcakes97/WinDroid' && github.ref == 'refs/heads/cronch-0.8.1-qa'
+    if: github.repository == 'crabcakes97/WinDroid' && github.ref == 'refs/heads/cronch-0.8.1-perf-qa'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -23,26 +23,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Verify exact reviewed 0.8.1 port and original launcher icon
+      - name: Verify exact reviewed 0.8.1 performance port and original launcher icon
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git merge-base --is-ancestor d7d73d96f7b61afeeb41906413494cb8795d67b6 HEAD
-          git diff --name-only d7d73d96f7b61afeeb41906413494cb8795d67b6 HEAD | LC_ALL=C sort > "$RUNNER_TEMP/actual"
+          git merge-base --is-ancestor 2bc5bc39c8dc20f285ee9fcf4254e529d897199c HEAD
+          git diff --name-only 2bc5bc39c8dc20f285ee9fcf4254e529d897199c HEAD | LC_ALL=C sort > "$RUNNER_TEMP/actual"
           cat <<'FILES' | LC_ALL=C sort > "$RUNNER_TEMP/expected"
-          .github/workflows/apk.yml
           .github/workflows/cronch-display-qa.yml
           CRONCH-QA.md
           app/build.gradle.kts
           app/probe/DisplayGeometryTest.kt
-          app/src/main/AndroidManifest.xml
           app/src/main/kotlin/run/w10m/app/DisplayGeometry.kt
-          app/src/main/kotlin/run/w10m/app/Gear.kt
-          app/src/main/kotlin/run/w10m/app/Link.kt
-          app/src/main/kotlin/run/w10m/app/MainActivity.kt
-          app/src/main/kotlin/run/w10m/app/Motor.kt
-          app/src/main/kotlin/run/w10m/app/Screen.kt
           app/src/main/kotlin/run/w10m/app/Session.kt
           app/src/main/kotlin/run/w10m/app/SettingsActivity.kt
           app/src/main/kotlin/run/w10m/app/Windows.kt
@@ -52,26 +45,19 @@ jobs:
           FILES
           diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
           sha256sum -c <<'HASHES'
-          a9401b60a46f0937eb45405bebaa07492adac25e7200df48c7ddeb14f6469994  .github/workflows/apk.yml
-          af9123a770c1a855da2f2fa2b9fb9728019a03b1437f8a60050c14a3ffa079ab  CRONCH-QA.md
-          b6ea2b86f48adf857773c0c37c1eeafc1a66d8aee8dca8a92c9403592d322506  app/build.gradle.kts
-          5568940268d0fd4a5cdef06338d5b2623bec6bba72eb7f811ca131238f1a68c8  app/probe/DisplayGeometryTest.kt
-          e9733cbbd707b6a09740c7435c1d8de237e15453e92ad15dabcca3b0b6f65a29  app/src/main/AndroidManifest.xml
-          2466127c6dd554321cb43cbfc96c3ce815d8d1cf9975887e2f3e8078184d3ffa  app/src/main/kotlin/run/w10m/app/DisplayGeometry.kt
-          e70398f0a280564df3ee59c75d5ac3bb4e3674740cefd10cf752f64a0772b5a5  app/src/main/kotlin/run/w10m/app/Gear.kt
-          b359953a2079cb1b351b150b5c9f8af85cdb6a60a4464a223fd5ca8447553963  app/src/main/kotlin/run/w10m/app/Link.kt
-          afdc50be8b72cdeb45dc50654c69bba3734c7ae8bb663cc10f7050865c1885b0  app/src/main/kotlin/run/w10m/app/MainActivity.kt
-          961fb0ed61f254f7c71a640efce6628768f1f136bf09694115cf811d10664348  app/src/main/kotlin/run/w10m/app/Motor.kt
-          8d69f1c1af1c44803a11c08abb086aabaafd86ef0d03f90ac99e9a68e86501fb  app/src/main/kotlin/run/w10m/app/Screen.kt
-          775b45b0ce1d3196509a3af4b50d10a32d982465d0dd22833de3efc1c573585f  app/src/main/kotlin/run/w10m/app/Session.kt
-          520881470469d873c6e3792d820dd6a1213e0a00350390254f7e32516cffe08b  app/src/main/kotlin/run/w10m/app/SettingsActivity.kt
-          4e301888b09ba3481cb9a0d82642b181fb4c72a7eab68db52216261b0d0e3908  app/src/main/kotlin/run/w10m/app/Windows.kt
+          be1d5d99aa58bb7e9a6689675c99c1d4a15ba267e4feb489b1d4d38365b8cdcc  CRONCH-QA.md
+          dbd84ce8411e41ecf91ce5dd57767e89aad3b3db6854f9fb1ae30622be038a9d  app/build.gradle.kts
+          5ffb2a452e4d779f34c3014f926b977fde8a5dd6610653321fffef2a9fc0cb59  app/probe/DisplayGeometryTest.kt
+          fed8866344b844c2b5d1a64fc6dbd0fa9ea2c00fd2cf2ca54da7ea2b443bbdcd  app/src/main/kotlin/run/w10m/app/DisplayGeometry.kt
+          cad286af7c88a4dc161870e3f97eff9ebce4aa9621613dd5b80d046c346ca617  app/src/main/kotlin/run/w10m/app/Session.kt
+          b91b96082ba7125ea6458ffe0801ea77f83c740cccefdb5dc7d699cdbbcc9e86  app/src/main/kotlin/run/w10m/app/SettingsActivity.kt
+          b12262bdf11be075e0af2e03640cac7c214610585ee25a92128552758d22c6cc  app/src/main/kotlin/run/w10m/app/Windows.kt
           e9521eb30471d40febfeec61e6347809e6439cd1c4348f004b91d5f02d88cd65  app/src/main/res/drawable/ic_launcher.xml
           963a8b461ecf0a6af6e9b4917b2d50f012e6000bc133517793b4af4e06d342de  app/src/main/res/drawable/ic_launcher_foreground.xml
-          cf5061634d8ec4b4ea1018c5912297e618874ea8c958d9a0ec2634dcec28cec7  app/src/main/res/values-zh-rCN/strings.xml
+          561278e6d102bd481a61258261bd0837c39a090458b0e7ef9c38f17c1fd854b4  app/src/main/res/values-zh-rCN/strings.xml
           b3d9249fbd8c4ba8675d9bd2e0349fd2a181500c4290c6f27a524c50826a29a9  app/src/main/res/values/ic_launcher_background.xml
-          a3d0db0f2483b21e5bc22d42bb573eaa1733158b440f46f1d7a0d820e34753df  app/src/main/res/values/strings.xml
-          564f648801ae890a94355f2b95811522ae572d24b67d17d3309e0eaa33847935  app/src/main/res/xml/shortcuts.xml
+          512f99fc93269ae9061a1f7f430ce8597b9184aed8cbb431a75dae4c8c9e9bf8  app/src/main/res/values/strings.xml
+          02c6ff170d13fc5b6a54351559770b41355975761f6c63e1515c10ab04dd22b7  app/src/main/res/xml/shortcuts.xml
           HASHES
           grep -F 'getOrElse("v0.7.6")' app/build.gradle.kts
       - name: Host geometry and input coalescing checks
@@ -105,7 +91,7 @@ jobs:
           if unzip -Z1 "$APK" | grep -iE '\.w10p$'; then echo "::error::Guest image found"; exit 1; fi
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" | tee out/certificate.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK" | tee out/badging.txt
-          grep -F "package: name='run.w10m.app.cronch' versionCode='29' versionName='0.8.1-cronch1'" out/badging.txt
+          grep -F "package: name='run.w10m.app.cronch.perf' versionCode='30' versionName='0.8.1-cronch2'" out/badging.txt
           cp "$APK" out/WinDroid-CRONCH-QA.apk
           (cd out && sha256sum WinDroid-CRONCH-QA.apk > SHA256SUMS.txt)
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > out/manifest.txt
