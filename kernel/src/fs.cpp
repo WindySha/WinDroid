@@ -406,7 +406,7 @@ NTSTATUS resolve_nt_path(const std::u16string& nt_in, ResolvedPath& out, bool al
     // Windows 10 Mobile only ships _Res_1440x2560 UIX asset DLLs and folders. When running at another
     // resolution, fall back to the 1440x2560 asset if the exact <W>x<H> resource does not exist on disk.
     // Only where Windows and its programs are: anybody else's file of such a name is there or it is not.
-    const bool has_assets = allow_res_fallback && !(g_config.screen_w == 1440 && g_config.screen_h == 2560) && volume->letter == u'C' &&
+    const bool has_assets = allow_res_fallback && volume->letter == u'C' &&
                             comps.size() > 1 && (ieq(comps[0], u"Windows") || ieq(comps[0], u"Programs"));
     auto res_fallback = [](const std::string& name, bool last, std::string& alt) -> bool {
         auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
