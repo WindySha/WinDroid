@@ -20,6 +20,7 @@ constexpr u32 kFrameFormatRgb10A2Pq = 1;
 struct Rect;
 bool flip(const u8* pixels, u32 pitch, i32 w, i32 h, const std::vector<Rect>& parts, bool rgba, u32 count, u32 format = kFrameFormatBgra8);
 bool dwm_hdr_presented();  // gpu.cpp: true when dwm.exe's pntgpu presented true 10-bit BT.2020 PQ
+const u8* dwm_hdr_pq_pixels(u32& pitch);  // gpu.cpp: dedicated 10-bit PQ scanout buffer (never mapped into guest)
 void flip_statistics(u64 at);  // for D3DKMTGetDeviceState
 
 // Sets up the screen and the desktop's own picture (view.cpp), before anything runs.

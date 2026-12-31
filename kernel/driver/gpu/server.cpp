@@ -7,6 +7,7 @@
 //
 // `pntgpu --probe` only finds out whether the driver has what this takes, and draws a little to be sure. It prints
 // what it is, and in the end "ok" or "no" and the reason; a driver that crashes ends it before that.
+#include <fcntl.h>
 #include <linux/futex.h>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -603,6 +604,13 @@ struct Finished {  // a query whose results are due with a submission
     Place to;
     Slots slots;
 };
+u8* g_hdr_pq_map = nullptr;
+u8* g_hdr_pq_gpu = nullptr;
+u64 g_hdr_pq_size = 0;
+VkBuffer g_hdr_pq_buf = {};
+VkDeviceMemory g_hdr_pq_mem = {};
+bool g_hdr_pq_cached = false;
+
 struct Submission {
     VkCommandPool pool = {};
     VkCommandBuffer cmd = {};
@@ -613,6 +621,7 @@ struct Submission {
     std::vector<Finished> queries;
     std::vector<Place> read_at;
     std::vector<u64> read_size;
+    u64 hdr_pq_bytes = 0;
     u32 serial = 0;
 };
 std::mutex g_mu;
@@ -686,6 +695,14 @@ void completion_thread() {
         VkResult r = vkWaitForFences(g_dev, 1, &s->fence, VK_TRUE, ~0ull);
         if (r != VK_SUCCESS) die("the GPU has stopped", r);
         for (size_t i = 0; i < s->read_at.size(); ++i) sync_range(s->read_at[i], s->read_size[i], false);
+        if (s->hdr_pq_bytes && g_hdr_pq_map && g_hdr_pq_gpu) {
+            if (g_hdr_pq_cached) {
+                VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, g_hdr_pq_mem, 0, VK_WHOLE_SIZE};
+                vkInvalidateMappedMemoryRanges(g_dev, 1, &mr);
+            }
+            memcpy(g_hdr_pq_map, g_hdr_pq_gpu, s->hdr_pq_bytes);
+            s->hdr_pq_bytes = 0;
+        }
         for (auto& q : s->queries) finish_query(q);
         std::atomic_thread_fence(std::memory_order_seq_cst);
         g_header->completed = s->serial;
@@ -723,6 +740,7 @@ void start_submission() {
         s->queries.clear();
         s->read_at.clear();
         s->read_size.clear();
+        s->hdr_pq_bytes = 0;
         vkResetFences(g_dev, 1, &s->fence);
         vkResetCommandPool(g_dev, s->pool, 0);
         for (auto p : s->pools) vkResetDescriptorPool(g_dev, p, 0);
@@ -2189,7 +2207,7 @@ void promote_hdr(Image& im) {
         i.mipLevels = 1;
         i.arrayLayers = 1;
         i.samples = VK_SAMPLE_COUNT_1_BIT;
-        i.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         if (vkCreateImage(g_dev, &i, nullptr, &im.hdr_fp16) != VK_SUCCESS) { im.hdr_fp16 = {}; return; }
         VkMemoryRequirements r;
         vkGetImageMemoryRequirements(g_dev, im.hdr_fp16, &r);
@@ -2266,14 +2284,30 @@ void present(const PresentCmd& c) {
     bool use_hdr = false;
     if (g_header && g_header->hdr_enable && im->is.format == 87 && im->is.samples == 1 && im->is.mips == 1 && im->is.layers == 1) {
         if (im->hdr_pq && im->hdr_image && im->hdr_fp16_view) {
-            encode_fp16_to_pq(*im, c.width, c.height);
-            use_hdr = true;
+            if (g_hdr_pq_buf && g_hdr_pq_map && c.width == g_header->hdr_pq_w && c.height == g_header->hdr_pq_h) {
+                encode_fp16_to_pq(*im, c.width, c.height);
+                VkBufferImageCopy pq_r{};
+                pq_r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                pq_r.imageExtent = {c.width, c.height, 1};
+                vkCmdCopyImageToBuffer(g_cmd, im->hdr_image, VK_IMAGE_LAYOUT_GENERAL, g_hdr_pq_buf, 1, &pq_r);
+                g_now->hdr_pq_bytes = u64(c.width) * u64(c.height) * 4;
+                use_hdr = true;
+            }
+            // Keep c.to (guest-visible swap-chain memory) as normal 8-bit BGRA8 sRGB so Windows screenshots,
+            // task-switcher thumbnails, and PrintWindow see accurate colors instead of 10-bit PQ bytes.
+            VkImageBlit sb{};
+            sb.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            sb.srcOffsets[1] = {int(c.width), int(c.height), 1};
+            sb.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            sb.dstOffsets[1] = {int(c.width), int(c.height), 1};
+            vkCmdBlitImage(g_cmd, im->hdr_fp16, VK_IMAGE_LAYOUT_GENERAL, im->image, VK_IMAGE_LAYOUT_GENERAL, 1, &sb, VK_FILTER_NEAREST);
+            barrier();
         } else {
             promote_hdr(*im);
         }
     }
     if (g_header) g_header->hdr_presented = use_hdr ? 1 : 0;
-    VkImage from = use_hdr ? im->hdr_image : im->image;
+    VkImage from = im->image;
     if (im->is.samples > 1) {
         ImageCmd r = im->is;
         r.samples = 1, r.mips = r.layers = 1, r.bind = 0x28, r.id = 0;
@@ -3067,6 +3101,42 @@ int main(int argc, char** argv) {
     g_header = static_cast<Header*>(m);
     g_ring = static_cast<u8*>(m) + kHeader;
     self_test();
+    if (g_header->hdr_enable && g_header->hdr_pq_w && g_header->hdr_pq_h && fcntl(3, F_GETFD) >= 0) {
+        const u64 sz = u64(g_header->hdr_pq_w) * u64(g_header->hdr_pq_h) * 4;
+        void* pm = mmap(nullptr, sz, PROT_READ | PROT_WRITE, MAP_SHARED, 3, 0);
+        if (pm != MAP_FAILED) {
+            VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, sz, VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+            if (vkCreateBuffer(g_dev, &bi, nullptr, &g_hdr_pq_buf) == VK_SUCCESS) {
+                VkMemoryRequirements mr;
+                vkGetBufferMemoryRequirements(g_dev, g_hdr_pq_buf, &mr);
+                const VkMemoryPropertyFlags kSeen = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+                u32 t = find_memory_type(mr.memoryTypeBits, kSeen | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+                bool cached = t != ~0u;
+                if (!cached) t = find_memory_type(mr.memoryTypeBits, kSeen);
+                if (t != ~0u) {
+                    VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, mr.size, t};
+                    void* gp = nullptr;
+                    if (vkAllocateMemory(g_dev, &ma, nullptr, &g_hdr_pq_mem) == VK_SUCCESS &&
+                        vkBindBufferMemory(g_dev, g_hdr_pq_buf, g_hdr_pq_mem, 0) == VK_SUCCESS &&
+                        vkMapMemory(g_dev, g_hdr_pq_mem, 0, VK_WHOLE_SIZE, 0, &gp) == VK_SUCCESS) {
+                        g_hdr_pq_map = static_cast<u8*>(pm);
+                        g_hdr_pq_gpu = static_cast<u8*>(gp);
+                        g_hdr_pq_size = sz;
+                        g_hdr_pq_cached = cached;
+                    } else {
+                        if (g_hdr_pq_mem) vkFreeMemory(g_dev, g_hdr_pq_mem, nullptr), g_hdr_pq_mem = {};
+                        vkDestroyBuffer(g_dev, g_hdr_pq_buf, nullptr), g_hdr_pq_buf = {};
+                        munmap(pm, sz);
+                    }
+                } else {
+                    vkDestroyBuffer(g_dev, g_hdr_pq_buf, nullptr), g_hdr_pq_buf = {};
+                    munmap(pm, sz);
+                }
+            } else {
+                munmap(pm, sz);
+            }
+        }
+    }
     create_pipeline_cache();
     VkDescriptorSetLayoutCreateInfo el{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     VK(vkCreateDescriptorSetLayout(g_dev, &el, nullptr, &g_empty_set));

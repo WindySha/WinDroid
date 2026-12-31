@@ -160,9 +160,15 @@ bool flip(const u8* pixels, u32 pitch, i32 w, i32 h, const std::vector<Rect>& pa
         return false;
     }
     // Single-pass GPU HDR10 path: when dwm.exe's pntgpu compositor promotes its swap chain to
-    // FP16 sRGB and encodes BT.2020 PQ right before Present, send it straight to w10m-screen.
+    // FP16 sRGB and encodes BT.2020 PQ right before Present, read the 10-bit PQ frame from the
+    // dedicated scanout buffer so the guest surface stays normal 8-bit BGRA8 sRGB.
     if (g_config.hdr && format == kFrameFormatBgra8 && dwm_hdr_presented()) {
-        format = kFrameFormatRgb10A2Pq;
+        u32 pq_pitch = 0;
+        if (const u8* pq = dwm_hdr_pq_pixels(pq_pitch)) {
+            pixels = pq;
+            pitch = pq_pitch;
+            format = kFrameFormatRgb10A2Pq;
+        }
     }
     const bool packed_direct = !rgba || format == kFrameFormatRgb10A2Pq;
     const bool fmt_changed = frame_format().exchange(format, std::memory_order_release) != format;
