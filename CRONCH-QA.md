@@ -1,4 +1,4 @@
-# WinDroid CRONCH display QA — 0.8.1-cronch1
+# WinDroid CRONCH display QA — 0.8.1-cronch2
 
 GPL-3.0 fork of [WindySha/WinDroid](https://github.com/WindySha/WinDroid), itself based on PocketNT. The 0.8.1 port preserves upstream Android-app tiles, opt-in Home integration, Windows App Settings, wider tiles and the upstream rendering/kernel improvements. The inherited generic release publisher excludes CRONCH tags to avoid overriding the verified image source. The existing upstream license, credits, and source history remain. No proprietary Windows image is included or downloaded by the build. The runtime is pinned to upstream image release v0.7.6, matching the official 0.8.1 update manifest. Use a legally obtained compatible image, as described in the upstream documentation.
 
@@ -6,7 +6,11 @@ GPL-3.0 fork of [WindySha/WinDroid](https://github.com/WindySha/WinDroid), itsel
 - Status and navigation bars remain visible. The display is fitted uniformly to the actual safe area, excluding system bars and cutouts on all four sides. Native safe-area guest sizing is enabled for new installs, calculated on the next Windows start and aligned to four pixels. Native aspect ratios remain experimental; toggle native resolution off to return to the original 1440×2560 guest mode. No stretching or content crop is intentional. The gear and internal Windows navigation are retained.
 - Touch maps against the measured fitted surface, not the full device. Orientation/surface changes cancel active gestures. Pending consecutive move-only inputs collapse to their latest position; press, release, cancel and command boundaries are retained. This avoids queued stale moves when a kernel is slow.
 - Existing genuine guest vibration requests continue to reach Android's vibrator. An independent host switch and Android's touch-vibration preference gate forwarding. Disabling stops the active motor. No artificial vibration for every screen tap.
-- Separate application ID (`run.w10m.app.cronch`), distinct launcher name with the original upstream blue icon and update repository avoid replacing the upstream app. It is a separate installation, not an in-place update; source QA and device results determine any later release.
+- Separate performance-test application ID (`run.w10m.app.cronch.perf`), distinct launcher name with the original upstream blue icon and update repository avoid replacing the upstream app. It is a separate installation, not an in-place update; source QA and device results determine any later release.
+
+## Experimental render workload modes
+
+Native safe-area and classic 1440×2560 remain available and existing defaults are preserved. Balanced 1080×1920 reduces the pixel count by 43.75% versus classic; Light 720×1280 reduces it by 75%. These are arithmetic workload estimates, not measured speed gains. In the two lower modes, auto refresh caps the guest target at 60 Hz (or the display's lower rate); explicit refresh choices take precedence. Changes apply to the next guest boot. No dynamic guest landscape reflow is introduced. Physical device compatibility and animation frame pacing need A/B testing on the Xiaomi; this independent test package avoids replacing the existing CRONCH installation.
 
 ## Host checks
 
@@ -16,7 +20,7 @@ java -jar /tmp/windroid-display-tests.jar
 python3 scripts/check_tree.py
 ```
 
-3,111 host checks in the above suite exercise portrait/landscape/aspect fit, cutout and bar dimensions, edge/center hit coordinates, monotonic maps, bounds, move coalescing and order across input boundaries. In a synthetic blocked-writer run, 1,000 pending consecutive MOVE updates retained one pending entry and the latest event timestamp/position. This is queue behavior, **not** an end-to-end FPS or latency measurement.
+5,197 host checks in the above suite exercise portrait/landscape/aspect fit, cutout and bar dimensions, edge/center hit coordinates, monotonic maps, bounds, move coalescing and order across input boundaries. In a synthetic blocked-writer run, 1,000 pending consecutive MOVE updates retained one pending entry and the latest event timestamp/position. This is queue behavior, **not** an end-to-end FPS or latency measurement.
 
 Physical Android rotation, Windows layout at native mode, touch and guest haptics need testing on an arm64 4 KB page phone. Upstream guest display-mode APIs are incomplete. No claims of Android 17 or handset performance validation without device evidence. Initial changes drafted with GPT.
 
