@@ -24,6 +24,15 @@ fun main() {
             }
         }
     }
+    for ((w,h) in sizes) {
+        val (pw,ph) = DisplayGeometry.orient(w,h,false)
+        val (lw,lh) = DisplayGeometry.orient(w,h,true)
+        verify(pw <= ph && lw >= lh)
+        verify(pw == lh && ph == lw)
+        verify(pw.toLong()*ph == w.toLong()*h)
+        verify(DisplayGeometry.orient(lw,lh,false) == (pw to ph))
+        verify(DisplayGeometry.orient(pw,ph,true) == (lw to lh))
+    }
     verify(DisplayGeometry.fit(0,1,1440,2560)==(0 to 0))
     verify(DisplayGeometry.pixel(Float.NaN,100,200)==0)
     verify(DisplayGeometry.safePortrait(1440,3200,0,110,0,120)==(1440 to 2968))
