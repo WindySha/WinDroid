@@ -417,4 +417,8 @@
     <string name="android_home_on">Windows as the home screen</string>
     <string name="android_home_about">Android\'s Home button leads to Windows\' Start. Android asks once more. Windows then starts with the phone\'s first unlock and needs memory all the time.</string>
     <string name="pinned_no_apps">Unpin WinDroid first: Android opens no other app while it is pinned.</string>
+    <string name="saving_image_downloads">Saving a copy to Downloads/WinDroid…</string>
+    <string name="image_downloads_saved">Windows image saved in Downloads/WinDroid.</string>
+    <string name="image_downloads_no_space">Not enough space for a Downloads copy. Installing Windows normally.</string>
+    <string name="image_downloads_failed">Could not save the Downloads copy. Installing Windows normally.</string>
 </resources>
