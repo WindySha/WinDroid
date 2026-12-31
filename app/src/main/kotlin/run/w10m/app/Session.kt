@@ -109,7 +109,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
     val microphone = Microphone(context)
     private val films = Films()
     val wifi = Wifi(context)
-    private val motor = Motor(context)
+    private val motor = Motor(context, windows.guestVibration)
     val androidApps = AndroidApps(context, this)
     /** An Android app was tapped in Windows: its Id there. */
     var openAndroidApp: (String) -> Unit = {}
@@ -687,6 +687,11 @@ class Session private constructor(private val context: Context) : Link.Listener 
     override fun onWifi(line: String) = wifi.take(line)
 
     override fun onMotor(line: String) = motor.take(line)
+
+    fun setGuestVibration(enabled: Boolean) {
+        windows.guestVibration = enabled
+        motor.setEnabled(enabled)
+    }
 
     override fun onAndroidApp(id: String) {
         main.post { openAndroidApp(id) }

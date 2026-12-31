@@ -566,6 +566,7 @@ class SettingsActivity : Activity() {
                     askRestartForDisplay()
                 }
             }
+            toggle(R.string.guest_vibration, R.string.guest_vibration_about, session.windows.guestVibration, session::setGuestVibration)
             heading(R.string.settings_performance)
             toggle(R.string.aot_auto_compile, R.string.aot_auto_compile_about, session.windows.autoCompileAot) { session.windows.autoCompileAot = it }
             addView(look.text().apply {

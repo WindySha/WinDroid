@@ -70,6 +70,7 @@ class Link(private val name: String, private var width: Int, private var height:
     private val told = LinkedHashMap<Char, String>()
     private class Update(var text: String)
     private val updates = mutableMapOf<Char, Update>()
+    private val touchMoves = TouchMoves()
 
     init {
         Thread(::run, "link").start()
@@ -93,7 +94,29 @@ class Link(private val name: String, private var width: Int, private var height:
     }
 
     /** All fingers of one moment, each as `finger state x y`; the states are in docs/research/08-input.md. */
-    fun touch(ms: Long, fingers: List<String>) = send("T $ms ${fingers.size}" + fingers.joinToString("") { " $it" })
+    @Synchronized
+    fun touch(ms: Long, fingers: List<String>, moveOnly: Boolean = false) {
+        val line = "T $ms ${fingers.size}" + fingers.joinToString("") { " $it" }
+        val target = socket ?: return
+        if (!moveOnly) {
+            touchMoves.boundary()
+            try {
+                out.execute {
+                    if (target === socket) runCatching { target.outputStream.write("$line\n".toByteArray()) }
+                }
+            } catch (_: RejectedExecutionException) { }
+            return
+        }
+        val entry = touchMoves.offer(line) ?: return
+        try {
+            out.execute {
+                val text = synchronized(this) { touchMoves.drain(entry) }
+                if (target === socket) runCatching { target.outputStream.write("$text\n".toByteArray()) }
+            }
+        } catch (_: RejectedExecutionException) {
+            touchMoves.boundary()
+        }
+    }
 
     /** Something that lasts: the battery, the network, the time zone (Device). The first letter is its kind. */
     fun tell(line: String) {
@@ -124,6 +147,7 @@ class Link(private val name: String, private var width: Int, private var height:
         val target = socket ?: return
         val key = line[2] // M 0 through M 8
         updates[key]?.let { it.text = line; return }
+        touchMoves.boundary()
         val entry = Update(line)
         updates[key] = entry
         try {
@@ -143,7 +167,9 @@ class Link(private val name: String, private var width: Int, private var height:
     @Synchronized
     private fun hello() = "z $width $height"
 
+    @Synchronized
     private fun send(line: String) {
+        touchMoves.boundary()
         try {
             out.execute {
                 // Before there is a connection nothing is lost by dropping it: run() says the size then.
@@ -174,6 +200,7 @@ class Link(private val name: String, private var width: Int, private var height:
                     synchronized(this) {
                         socket = null
                         updates.clear()
+                        touchMoves.boundary()
                     }
                     listener.onGone(this)
                 }

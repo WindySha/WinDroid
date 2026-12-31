@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
 class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     /** Whether the view is there to be drawn on. */
     var onSeen: (Boolean) -> Unit = {}
-    var onTouch: (ms: Long, fingers: List<String>) -> Unit = { _, _ -> }
+    var onTouch: (ms: Long, fingers: List<String>, moveOnly: Boolean) -> Unit = { _, _, _ -> }
     /** A finger has begun at the foot of the screen, that far from the lower edge in parts of the width, and moves up. */
     var onPull: (Float) -> Unit = {}
     private var began = 0f
@@ -137,7 +137,7 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
             val x = (e.getX(i) * f.width / width).toInt().coerceIn(0, f.width - 1)
             val y = (e.getY(i) * f.height / height).toInt().coerceIn(0, f.height - 1)
             "${e.getPointerId(i)} $state $x $y"
-        })
+        }, changed == 'm')
         return true
     }
 

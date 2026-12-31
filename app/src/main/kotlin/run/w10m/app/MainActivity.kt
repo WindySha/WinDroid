@@ -95,8 +95,8 @@ class MainActivity : Activity() {
             if (session.page === this) session.seen(yes)
             updateSensors()
         }
-        screen.onTouch = { ms, fingers ->
-            if (session.state == Session.State.Running) session.link?.touch(ms, fingers)
+        screen.onTouch = { ms, fingers, moveOnly ->
+            if (session.state == Session.State.Running) session.link?.touch(ms, fingers, moveOnly)
         }
         screen.onPull = { from -> if (from * look.shape.width <= Keys.HIGH * look.shape.unit) session.keys.swiped() }
         session.onKeys = ::placeMenu

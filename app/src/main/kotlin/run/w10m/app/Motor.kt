@@ -13,7 +13,7 @@ import android.util.Log
  * The phone's vibration motor for Windows: `V <strength>` turns it on, 1 to 100 percent strong, and `V 0` off
  * (kernel/src/nt/haptics.hpp). Windows keeps the time itself, and has its own switches for what may vibrate.
  */
-class Motor(context: Context) {
+class Motor(context: Context, private var enabled: Boolean) {
     private val vibrator = vibrator(context)
     private val main = Handler(context.mainLooper)
     /** Unless the motor was started anew while this waited for its turn. */
@@ -24,10 +24,18 @@ class Motor(context: Context) {
     /** On any thread; on the link's, so that a busy main thread does not make a vibration longer. */
     @Synchronized
     fun take(line: String) {
+        if (!enabled) return
         val strength = line.substringAfter(' ').toIntOrNull() ?: return
         if (strength > 0) return start(strength.coerceAtMost(100))
         val left = since + SHORTEST - SystemClock.uptimeMillis()
         if (runs && left > 0) main.postDelayed(off, left) else stop()
+    }
+
+    /** Turning the host switch off stops a running motor and rejects further guest requests. */
+    @Synchronized
+    fun setEnabled(yes: Boolean) {
+        enabled = yes
+        if (!yes) stop()
     }
 
     /** Windows has ended, or the connection to it. */
