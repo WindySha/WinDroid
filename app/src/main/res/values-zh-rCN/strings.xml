@@ -365,6 +365,8 @@
     <string name="native_resolution_about">开启时（默认），Windows 按这台手机的屏幕形状显示。关闭时为 1440×2560（16:9），Windows 10 Mobile 正是为它设计的；如果开始屏幕或其他界面显示不正常，可以关闭试试。下次启动时生效。</string>
     <string name="extend_cutout">延伸至状态栏与挖孔区域</string>
     <string name="extend_cutout_about">仅在使用原生分辨率时有效。关闭时（默认），Windows 显示在状态栏和挖孔下方；开启时，Windows 使用整个屏幕高度，部分内容可能被摄像头遮挡。</string>
+    <string name="guest_vibration">允许 Windows 振动</string>
+    <string name="guest_vibration_about">允许 Windows 使用手机的振动马达。关闭后会停止当前振动。</string>
     <string name="display_restart_message">新分辨率将在下次启动 Windows 时生效。</string>
 
     <!-- Host CPU & OS architecture -->
