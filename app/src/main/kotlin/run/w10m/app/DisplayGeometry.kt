@@ -17,7 +17,11 @@ internal object DisplayGeometry {
         return (value.toDouble() * guestSize / viewSize).toInt().coerceIn(0, guestSize - 1)
     }
 
-    /** The guest uses an upright mode selected at boot. Rotation of the host does not recreate it. */
+    /** Orient a guest mode without changing pixel count or scale. */
+    fun orient(w: Int, h: Int, landscape: Boolean): Pair<Int, Int> =
+        if (landscape) maxOf(w,h) to minOf(w,h) else minOf(w,h) to maxOf(w,h)
+
+    /** Compute the native guest's base portrait resolution; callers choose orientation. */
     fun safePortrait(w: Int, h: Int, left: Int, top: Int, right: Int, bottom: Int): Pair<Int, Int> {
         val safeW = w.toLong() - left.coerceAtLeast(0) - right.coerceAtLeast(0)
         val safeH = h.toLong() - top.coerceAtLeast(0) - bottom.coerceAtLeast(0)

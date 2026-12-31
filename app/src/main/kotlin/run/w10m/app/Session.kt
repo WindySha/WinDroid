@@ -42,11 +42,13 @@ class Session private constructor(private val context: Context) : Link.Listener 
     val windows = Windows(context)
     /** Highest refresh rate reported by the active Android display, updated by MainActivity. */
     @Volatile var displayMaxRefreshRate: Int = 60
-    /** Resolution locked in for the current (or last started) Windows session. */
+    /** Acknowledged guest dimensions; requested dimensions are kept separately until a new frame arrives. */
     @Volatile var sessionWidth: Int = WIDTH
         private set
     @Volatile var sessionHeight: Int = HEIGHT
         private set
+    @Volatile private var requestedSize = WIDTH to HEIGHT
+    private var landscape = false
     fun targetRefreshRate(): Int = windows.effectiveRefreshRate(displayMaxRefreshRate)
 
     /** The screen of the Windows that is there, or of the next one: the app's own pages have its place and its units. */
@@ -59,11 +61,31 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     /** The size of Windows' screen from the next start on. The display is asked each time: one that folds has two sizes. */
     fun targetResolution(): Pair<Int, Int> {
-        windows.guestResolutionMode.fixedResolution?.let { return it }
-        val display = context.getSystemService(WindowManager::class.java).maximumWindowMetrics
-        val i = display.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        return DisplayGeometry.safePortrait(display.bounds.width(), display.bounds.height(), i.left, i.top, i.right, i.bottom)
+        val resolution = windows.guestResolutionMode.fixedResolution ?: run {
+            val display = context.getSystemService(WindowManager::class.java).maximumWindowMetrics
+            val i = display.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            DisplayGeometry.safePortrait(display.bounds.width(), display.bounds.height(), i.left, i.top, i.right, i.bottom)
+        }
+        return DisplayGeometry.orient(resolution.first, resolution.second, landscape)
     }
+
+    /** On Android's main thread. Send the session host an actual mode change, not a rotated bitmap. */
+    fun orientationChanged(wide: Boolean) {
+        landscape = wide
+        if (state != State.Starting && state != State.Running) return
+        val desired = DisplayGeometry.orient(requestedSize.first, requestedSize.second, wide)
+        if (desired == requestedSize) return
+        // A scheduled synthetic navigation swipe must never continue in the old coordinates.
+        if (wanted != null) {
+            link?.touch(SystemClock.uptimeMillis(), listOf("0 c 0 0"))
+            wanted = null
+        }
+        requestedSize = desired
+        if (visible) link?.size(desired.first, desired.second)
+    }
+
+    /** Until the guest acknowledges the requested resolution, no pointer coordinates use the old grid. */
+    fun touchReady() = frame?.let { it.width == requestedSize.first && it.height == requestedSize.second } == true
     var state: State = State.Off
         private set
     /** The page that has set what is called here. */
@@ -154,7 +176,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     /** Whether there is a view that shows the screen. Windows starts with the first one. */
     fun seen(yes: Boolean) {
-        if (yes) link?.size(sessionWidth, sessionHeight) else link?.size(0, 0)
+        if (yes) link?.size(requestedSize.first, requestedSize.second) else link?.size(0, 0)
         camera.seen(yes)
         microphone.seen(yes)
         wifi.seen(yes)
@@ -441,6 +463,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
         val (w, h) = targetResolution()
         sessionWidth = w
         sessionHeight = h
+        requestedSize = w to h
         become(State.Starting)
         val socket = "w10m.${android.os.Process.myPid()}.${System.nanoTime()}"
         val p = try {
@@ -631,7 +654,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
      * can do that, and it does it for a finger. Where Windows itself has hidden them there is nothing to follow.
      */
     fun putKeys(away: Boolean) {
-        if (state != State.Running || keys.place == null && !keys.away) return
+        if (state != State.Running || !touchReady() || keys.place == null && !keys.away) return
         val asked = wanted != null
         wanted = away
         if (!asked) follow(3)
@@ -649,12 +672,15 @@ class Session private constructor(private val context: Context) : Link.Listener 
             return
         }
         // Nobody looks at Windows now, and then it does not say what it draws.
-        link.size(sessionWidth, sessionHeight)
+        if (!touchReady()) { wanted = null; return }
+        link.size(requestedSize.first, requestedSize.second)
         val unit = shape().unit
         val x = (sessionWidth / 2 - 56 * unit).toInt() // between two keys
         val from = if (away) sessionHeight - 24 * unit else sessionHeight - 1f
         if (away) keys.swiped()
+        val mode = requestedSize
         for (i in 0..STEPS + 1) main.postDelayed({
+            if (wanted != away || requestedSize != mode || !touchReady()) return@postDelayed
             val y = (from - 150 * unit * minOf(i, STEPS) / STEPS).toInt()
             link.touch(SystemClock.uptimeMillis(), listOf("0 ${if (i == 0) 'd' else if (i > STEPS) 'u' else 'm'} $x $y"))
         }, i * 12L)
@@ -663,9 +689,17 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     override fun onFrame(frame: Frame, part: Rect?) {
         val first = this.frame == null
+        val resized = sessionWidth != frame.width || sessionHeight != frame.height
         this.frame = frame
+        sessionWidth = frame.width
+        sessionHeight = frame.height
         keys.drawn(frame, part)
         onNewFrame(frame, part)
+        if (resized && !first) main.post {
+            if (this.frame === frame && state == State.Running) {
+                onState(state)
+            }
+        }
         if (first) main.post {
             if (state != State.Starting) return@post
             keyless = SystemClock.uptimeMillis()

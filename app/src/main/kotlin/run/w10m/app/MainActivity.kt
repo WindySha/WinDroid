@@ -88,6 +88,7 @@ class MainActivity : Activity() {
         pages()
 
         session.page = this
+        session.orientationChanged(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         screen.onSeen = { yes ->
             surfaceReady = yes
             applyDisplayRefreshRate()
@@ -96,7 +97,7 @@ class MainActivity : Activity() {
             updateSensors()
         }
         screen.onTouch = { ms, fingers, moveOnly ->
-            if (session.state == Session.State.Running) session.link?.touch(ms, fingers, moveOnly)
+            if (session.state == Session.State.Running && session.touchReady()) session.link?.touch(ms, fingers, moveOnly)
         }
         screen.onPull = { from -> if (from * look.shape.width <= Keys.HIGH * look.shape.unit) session.keys.swiped() }
         session.onKeys = ::placeMenu
@@ -217,8 +218,9 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!::screen.isInitialized) return
-        // The activity owns only the host view. The guest remains alive at its boot resolution.
+        // End pointers in the old coordinate space before the guest changes dimensions.
         screen.cancelFingers()
+        if (session.page === this) session.orientationChanged(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
         root.requestApplyInsets()
         root.requestLayout()
         placeMenu()
@@ -328,6 +330,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (session.page === this) session.orientationChanged(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         session.wifi.returned()
         applyDisplayRefreshRate()
         updateFpsHud()

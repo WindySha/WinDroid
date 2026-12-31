@@ -87,8 +87,10 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
      */
     val shape = Session.get(context).shape()
     private val unit = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.run {
-        val top = if (shape.belowBars) top(windowInsets) else 0
-        shape.unit * minOf(minOf(bounds.width(), bounds.height()) / shape.width.toFloat(), (maxOf(bounds.width(), bounds.height()) - top) / shape.height.toFloat())
+        val insets = if (shape.belowBars) windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else android.graphics.Insets.NONE
+        val w = (bounds.width() - insets.left - insets.right).coerceAtLeast(1)
+        val h = (bounds.height() - insets.top - insets.bottom).coerceAtLeast(1)
+        shape.unit * minOf(w / shape.width.toFloat(), h / shape.height.toFloat())
     }
 
     /** How wide Windows' screen is seen. */
