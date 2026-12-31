@@ -244,9 +244,10 @@ class Session private constructor(private val context: Context) : Link.Listener 
             try {
                 last?.join()
                 var pace = 0.0
-                windows.download({ round != mine }) { p ->
+                val archive = windows.download({ round != mine }) { p ->
                     if (p.bytesPerSec != null) pace = if (pace == 0.0) p.bytesPerSec.toDouble() else pace * 0.9 + p.bytesPerSec * 0.1
                     val now = when {
+                        p.savingArchive -> State.Unpacking(Windows.Work.DOWNLOAD, p.fraction, context.getString(R.string.saving_image_downloads))
                         p.host == null -> looking
                         // What follows takes some seconds and says nothing of itself.
                         p.totalBytes != null && p.doneBytes >= p.totalBytes -> State.Unpacking(Windows.Work.DOWNLOAD, 1f, context.getString(R.string.downloading_checking))
@@ -255,6 +256,12 @@ class Session private constructor(private val context: Context) : Link.Listener 
                     later { become(now) }
                 }
                 later {
+                    val message = when (archive) {
+                        Windows.ArchiveResult.SAVED -> R.string.image_downloads_saved
+                        Windows.ArchiveResult.NOT_ENOUGH_SPACE -> R.string.image_downloads_no_space
+                        Windows.ArchiveResult.FAILED -> R.string.image_downloads_failed
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                     awake.release()
                     start()
                 }

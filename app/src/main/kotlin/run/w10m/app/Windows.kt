@@ -33,7 +33,9 @@ class Windows(private val context: Context) {
         val totalBytes: Long?,
         val bytesPerSec: Long?,
         val host: String?,
+        val savingArchive: Boolean = false,
     )
+    enum class ArchiveResult { SAVED, NOT_ENOUGH_SPACE, FAILED }
     /** What is done with the drive: the first two by the app, the others by the unpacker. */
     enum class Work(val title: Int, val hint: Int) {
         DOWNLOAD(R.string.downloading, R.string.downloading_hint),
@@ -323,7 +325,7 @@ class Windows(private val context: Context) {
      * mirror fails or drops below [MIN_BYTES_PER_SECOND] over [SPEED_WINDOW_MS], optional SHA-256 verification
      * against `<asset>.sha256`, and pack-index verification before promoting it to [chosen].
      */
-    fun download(cancelled: () -> Boolean, progress: (DownloadProgress) -> Unit) {
+    fun download(cancelled: () -> Boolean, progress: (DownloadProgress) -> Unit): ArchiveResult {
         // Drop any partial download left over from an earlier IMAGE_TAG so resume never mixes two files.
         val prevTag = downloadingTag.takeIf { it.isFile }?.let { runCatching { it.readText().trim() }.getOrNull() }
         if (prevTag != imageTag) {
@@ -392,10 +394,11 @@ class Windows(private val context: Context) {
         if (cancelled()) throw IOException("cancelled")
 
         // Verify pack footer & index, and confirm there is enough space to unpack.
+        val need: Long
         try {
             RandomAccessFile(downloading, "r").channel.use { ch -> endOf(ch, ch.size()) }
             val unpacked = look(downloading)
-            val need = RESERVE + if (ask() == Ask.INSTALL && !part.exists()) unpacked else 0L
+            need = RESERVE + if (ask() == Ask.INSTALL && !part.exists()) unpacked else 0L
             if (context.filesDir.usableSpace < need) throw IOException(tooFull(context.filesDir.usableSpace, need))
         } catch (e: IOException) {
             if (e.message == context.getString(R.string.pack_wrong)) {
@@ -414,6 +417,27 @@ class Windows(private val context: Context) {
             .remove(SKIPPED_IMAGE_TAG)
             .remove(SKIPPED_IMAGE_SHA256)
             .apply()
+
+        // Keep an independently importable pack before the normal private-image cleanup.
+        // Never consume the reserve required for installing Windows; a failed export is non-fatal.
+        val length = chosen.length()
+        if (context.filesDir.usableSpace - need < length) return ArchiveResult.NOT_ENOUGH_SPACE
+        return try {
+            var lastReport = -1L
+            progress(DownloadProgress(0f, 0L, length, null, null, true))
+            WindowsFiles.exportToAndroidDownloads(context, chosen, cancelled) { copied ->
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastReport >= 200 || copied == length) {
+                    lastReport = now
+                    progress(DownloadProgress(copied.toFloat() / length, copied, length, null, null, true))
+                }
+            }
+            ArchiveResult.SAVED
+        } catch (e: Exception) {
+            if (cancelled()) throw e
+            Log.w(Session.TAG, "Could not save image to Android Downloads", e)
+            ArchiveResult.FAILED
+        }
     }
 
     private class OfficialNotFoundException(message: String) : IOException(message)

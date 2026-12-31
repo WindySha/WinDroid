@@ -214,7 +214,11 @@ object WindowsFiles {
     }
 
     /** Copies a Windows file into Android's `Downloads/WinDroid/` via MediaStore (no storage permission required on Android 10+). */
-    fun exportToAndroidDownloads(context: Context, source: File): Uri {
+    fun exportToAndroidDownloads(
+        context: Context, source: File,
+        cancelled: () -> Boolean = { false },
+        onProgress: (Long) -> Unit = {},
+    ): Uri {
         val mime = mimeTypeFor(source.name)
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
@@ -228,14 +232,28 @@ object WindowsFiles {
                 ?: throw IOException("Could not create entry in Android Downloads")
             try {
                 resolver.openOutputStream(uri)?.use { dst ->
-                    FileInputStream(source).use { src -> src.copyTo(dst, 128 * 1024) }
+                    FileInputStream(source).use { src ->
+                        val buf = ByteArray(1024 * 1024)
+                        var copied = 0L
+                        while (true) {
+                            if (cancelled()) throw IOException("cancelled")
+                            val n = src.read(buf)
+                            if (n < 0) break
+                            dst.write(buf, 0, n)
+                            copied += n
+                            onProgress(copied)
+                        }
+                        dst.flush()
+                        if (copied != source.length()) throw IOException("Incomplete Downloads copy")
+                    }
                 } ?: throw IOException("Could not open Android Downloads output stream")
+                if (cancelled()) throw IOException("cancelled")
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                if (resolver.update(uri, values, null, null) != 1) throw IOException("Could not publish Downloads file")
                 return uri
             } catch (e: Exception) {
-                resolver.delete(uri, null, null)
+                runCatching { resolver.delete(uri, null, null) }
                 throw e
             }
         } else {

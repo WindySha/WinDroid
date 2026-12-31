@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.util.Log
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -35,8 +36,10 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     @Volatile private var targetHeight = Session.HEIGHT
     @Volatile private var pendingWidth = Session.WIDTH
     @Volatile private var pendingHeight = Session.HEIGHT
-    /** What has changed since it was drawn last; empty: nothing, and nobody is about to draw. Its own lock. */
-    private val changed = Rect()
+    private val mailbox = FrameMailbox<Frame>()
+    // Schedule at most one render callback per display tick on the existing EGL thread.
+    private val renderTick = Choreographer.FrameCallback { draw() }
+    private fun scheduleDraw() { handler.post { Choreographer.getInstance().postFrameCallback(renderTick) } }
     private val stats = Stats()
 
     init {
@@ -69,11 +72,8 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
             pendingHeight = f.height
             post { setResolution(f.width, f.height) }
         }
-        synchronized(changed) {
-            val idle = changed.isEmpty
-            if (part == null) changed.set(0, 0, f.width, f.height) else changed.union(part)
-            if (idle && !changed.isEmpty) handler.post(::draw)
-        }
+        val damage = part?.let { FrameMailbox.Damage(it.left, it.top, it.right, it.bottom) }
+        if (mailbox.offer(f, f.width, f.height, damage)) scheduleDraw()
     }
 
     /** As large as the parent allows in the shape of the phone's screen. */
@@ -84,8 +84,9 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     }
 
     private fun draw() {
-        val part = synchronized(changed) { Rect(changed).also { changed.setEmpty() } }
-        val f = frame ?: return
+        val update = mailbox.take() ?: return
+        val part = update.damage
+        val f = update.frame
         if (window == 0L) return
         val began = System.nanoTime()
         val copying = Native.draw(window, f.memory, f.stride, f.width, f.height, part.left, part.top, part.right, part.bottom)
@@ -168,6 +169,7 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     }
 
     fun release() {
+        handler.post { Choreographer.getInstance().removeFrameCallback(renderTick) }
         thread.quitSafely()
     }
 }
