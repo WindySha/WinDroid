@@ -1,17 +1,17 @@
 name: CRONCH display QA (no Windows image)
 on:
   push:
-    branches: [cronch-0.8.1-perf3-qa]
+    branches: [cronch-0.8.1-landscape-qa]
     paths: [".github/workflows/cronch-display-qa.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: cronch-0.8.1-perf3-qa
+  group: cronch-0.8.1-landscape-qa
   cancel-in-progress: false
 jobs:
   qa:
-    if: github.repository == 'crabcakes97/WinDroid' && github.ref == 'refs/heads/cronch-0.8.1-perf3-qa'
+    if: github.repository == 'crabcakes97/WinDroid' && github.ref == 'refs/heads/cronch-0.8.1-landscape-qa'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -28,9 +28,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git merge-base --is-ancestor 85bce1a1f45a2a9bf4cf969f33eabf9056e4dfb1 HEAD
-          git diff --name-only 85bce1a1f45a2a9bf4cf969f33eabf9056e4dfb1 HEAD | LC_ALL=C sort
-          git diff --exit-code 85bce1a1f45a2a9bf4cf969f33eabf9056e4dfb1 HEAD -- app/src/main/res/drawable/ic_launcher.xml app/src/main/res/drawable/ic_launcher_foreground.xml app/src/main/res/values/ic_launcher_background.xml
+          git merge-base --is-ancestor c604c2436612cbbb57b2fde07ec583cb1831e942 HEAD
+          git diff --name-only c604c2436612cbbb57b2fde07ec583cb1831e942 HEAD | LC_ALL=C sort
+          git diff --exit-code c604c2436612cbbb57b2fde07ec583cb1831e942 HEAD -- app/src/main/res/drawable/ic_launcher.xml app/src/main/res/drawable/ic_launcher_foreground.xml app/src/main/res/values/ic_launcher_background.xml
           grep -F 'getOrElse("v0.7.6")' app/build.gradle.kts
       - name: Host geometry and input coalescing checks
         run: |
@@ -65,7 +65,7 @@ jobs:
           if unzip -Z1 "$APK" | grep -iE '\.w10p$'; then echo "::error::Guest image found"; exit 1; fi
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" | tee out/certificate.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK" | tee out/badging.txt
-          grep -F "package: name='run.w10m.app.cronch.perf3' versionCode='31' versionName='0.8.1-cronch3'" out/badging.txt
+          grep -F "package: name='run.w10m.app.cronch.landscape' versionCode='32' versionName='0.8.1-cronch4-landscape'" out/badging.txt
           cp "$APK" out/WinDroid-CRONCH-QA.apk
           (cd out && sha256sum WinDroid-CRONCH-QA.apk > SHA256SUMS.txt)
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > out/manifest.txt
