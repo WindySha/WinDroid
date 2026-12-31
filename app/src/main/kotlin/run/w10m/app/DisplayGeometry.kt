@@ -33,6 +33,29 @@ internal object DisplayGeometry {
     }
 }
 
+/** Explicit boot-time guest framebuffer choices. Native keeps the existing safe-area behavior. */
+enum class GuestResolutionMode(val preference: String, val fixedResolution: Pair<Int, Int>?) {
+    NATIVE("native", null),
+    CLASSIC("classic", 1440 to 2560),
+    BALANCED("balanced", 1080 to 1920),
+    LIGHT("light", 720 to 1280);
+
+    /** Reduced-resolution modes also keep the automatic frame target at 60 Hz.
+     * Explicit user refresh choices still take precedence. */
+    fun refreshTarget(chosen: Int, displayMaxHz: Int): Int {
+        val maxHz = displayMaxHz.coerceIn(30, 240)
+        if (chosen in 30..240) return minOf(chosen, maxHz)
+        return if (this == BALANCED || this == LIGHT) minOf(60, maxHz) else maxHz
+    }
+
+    companion object {
+        /** Migrate the old native_resolution Boolean without changing anyone's default. */
+        fun fromPreference(value: String?, legacyNative: Boolean): GuestResolutionMode =
+            entries.firstOrNull { it.preference == value }
+                ?: if (legacyNative) NATIVE else CLASSIC
+    }
+}
+
 /** At most one unsent MOVE in a consecutive run. A boundary preserves the previous run's
  * last event, before any down/up/cancel/key or other non-coalesced command. Caller synchronizes. */
 internal class TouchMoves {

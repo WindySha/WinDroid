@@ -552,13 +552,8 @@ class SettingsActivity : Activity() {
             addView(graphics)
             heading(R.string.settings_display)
             addView(resolutionValue, look.full(8))
-            toggle(R.string.native_resolution, R.string.native_resolution_about, session.windows.nativeResolution) { on ->
-                if (session.windows.nativeResolution != on) {
-                    session.windows.nativeResolution = on
-                    updateResolutionLabel()
-                    askRestartForDisplay()
-                }
-            }
+            addView(look.button(R.string.guest_resolution_change) { showGuestResolutionPicker() }, look.own(10))
+            addView(look.text(13f, look.soft).apply { setText(R.string.guest_resolution_help) }, look.full(8))
             toggle(R.string.guest_vibration, R.string.guest_vibration_about, session.windows.guestVibration, session::setGuestVibration)
             heading(R.string.settings_performance)
             toggle(R.string.aot_auto_compile, R.string.aot_auto_compile_about, session.windows.autoCompileAot) { session.windows.autoCompileAot = it }
@@ -863,7 +858,7 @@ class SettingsActivity : Activity() {
         val maxHz = rates.maxOrNull() ?: 60
         session.displayMaxRefreshRate = maxHz
         val chosen = session.windows.refreshRate
-        val rate = if (chosen <= 0) getString(R.string.refresh_rate_auto_value, maxHz) else getString(R.string.refresh_rate_hz, chosen)
+        val rate = if (chosen <= 0) getString(R.string.refresh_rate_auto_value, session.windows.guestResolutionMode.refreshTarget(0, maxHz)) else getString(R.string.refresh_rate_hz, chosen)
         refreshValue.text = "$rate\n${getString(R.string.gpu_about)}" // the kernel is told when it starts (Windows.startKernel)
     }
 
@@ -872,7 +867,7 @@ class SettingsActivity : Activity() {
         val maxHz = rates.maxOrNull() ?: 60
         val values = listOf(0) + rates
         val labels = values.map { hz ->
-            if (hz == 0) getString(R.string.refresh_rate_auto_value, maxHz) else getString(R.string.refresh_rate_hz, hz)
+            if (hz == 0) getString(R.string.refresh_rate_auto_value, session.windows.guestResolutionMode.refreshTarget(0, maxHz)) else getString(R.string.refresh_rate_hz, hz)
         }.toTypedArray()
         val selected = values.indexOf(session.windows.refreshRate).coerceAtLeast(0)
         AlertDialog.Builder(this)
@@ -886,13 +881,41 @@ class SettingsActivity : Activity() {
             .show()
     }
 
+    private fun showGuestResolutionPicker() {
+        val modes = GuestResolutionMode.entries
+        val choices = modes.map { mode ->
+            getString(when (mode) {
+                GuestResolutionMode.NATIVE -> R.string.guest_resolution_native_option
+                GuestResolutionMode.CLASSIC -> R.string.guest_resolution_classic_option
+                GuestResolutionMode.BALANCED -> R.string.guest_resolution_balanced_option
+                GuestResolutionMode.LIGHT -> R.string.guest_resolution_light_option
+            })
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.guest_resolution_change)
+            .setSingleChoiceItems(choices, modes.indexOf(session.windows.guestResolutionMode)) { dialog, which ->
+                val selected = modes[which]
+                val changed = selected != session.windows.guestResolutionMode
+                if (changed) {
+                    session.windows.guestResolutionMode = selected
+                    updateResolutionLabel()
+                    updateRefreshLabel()
+                }
+                dialog.dismiss()
+                if (changed) askRestartForDisplay()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun updateResolutionLabel() {
         val (w, h) = session.targetResolution()
-        resolutionValue.text = if (session.windows.nativeResolution) {
-            getString(R.string.display_resolution_native, w, h)
-        } else {
-            getString(R.string.display_resolution_default, w, h)
+        val label = when (session.windows.guestResolutionMode) {
+            GuestResolutionMode.NATIVE -> R.string.display_resolution_native
+            GuestResolutionMode.CLASSIC -> R.string.display_resolution_default
+            GuestResolutionMode.BALANCED, GuestResolutionMode.LIGHT -> R.string.display_resolution_performance
         }
+        resolutionValue.text = getString(label, w, h)
     }
 
     private fun askRestartForDisplay() {

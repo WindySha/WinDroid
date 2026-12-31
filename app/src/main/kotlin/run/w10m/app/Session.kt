@@ -59,7 +59,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     /** The size of Windows' screen from the next start on. The display is asked each time: one that folds has two sizes. */
     fun targetResolution(): Pair<Int, Int> {
-        if (!windows.nativeResolution) return WIDTH to HEIGHT
+        windows.guestResolutionMode.fixedResolution?.let { return it }
         val display = context.getSystemService(WindowManager::class.java).maximumWindowMetrics
         val i = display.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         return DisplayGeometry.safePortrait(display.bounds.width(), display.bounds.height(), i.left, i.top, i.right, i.bottom)

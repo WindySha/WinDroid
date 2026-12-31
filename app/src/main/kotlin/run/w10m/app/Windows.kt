@@ -100,10 +100,17 @@ class Windows(private val context: Context) {
     /** How often the phone has been started, from 1. */
     private val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 1).coerceAtLeast(1)
 
-    /** Whether to use the Android device's portrait resolution, or else 1440x2560. Counts from the next start of Windows. */
-    var nativeResolution: Boolean
-        get() = choices.getBoolean("native_resolution", true)
-        set(on) = choices.edit().putBoolean("native_resolution", on).apply()
+    /** The guest framebuffer size, applied on the next Windows start. */
+    var guestResolutionMode: GuestResolutionMode
+        get() = GuestResolutionMode.fromPreference(
+            choices.getString("guest_resolution_mode", null),
+            choices.getBoolean("native_resolution", true),
+        )
+        set(mode) = choices.edit()
+            .putString("guest_resolution_mode", mode.preference)
+            // Older QA versions still get the corresponding legacy native/classic choice.
+            .putBoolean("native_resolution", mode == GuestResolutionMode.NATIVE)
+            .apply()
 
     /** Host-side switch: no gesture feedback is fabricated; only guest motor requests are forwarded. */
     var guestVibration: Boolean
@@ -119,9 +126,7 @@ class Windows(private val context: Context) {
 
     /** Resolved refresh rate for Windows and Android's Surface, clamped to a safe range. */
     fun effectiveRefreshRate(displayMaxHz: Int): Int {
-        val maxHz = displayMaxHz.coerceIn(30, 240)
-        val chosen = refreshRate
-        return if (chosen in 30..240) minOf(chosen, maxHz) else maxHz
+        return guestResolutionMode.refreshTarget(refreshRate, displayMaxHz)
     }
 
     /** Whether there is a choice: the driver is a file of ours on Windows' drive, and not every image has it. */
