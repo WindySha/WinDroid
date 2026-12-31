@@ -32,3 +32,7 @@ CRONCH 测试分支保留原项目 GPL-3.0 许可、作者及历史。APK 不包
 - New downloads are verified using the existing pack checks, then copied into the public Android Downloads/WinDroid folder before private-image cleanup. Low storage or a failed copy must not prevent guest installation. No Windows image is bundled.
 - Render-thread frame mailbox aligns drawing to display ticks, coalesces damage, clips rectangles and fully refreshes on a new frame buffer. Host burst tests verify bounded queued draws; phone FPS is not yet measured.
 - Separate package ID protects existing guest files from incompatible debug signing keys. Import a saved pack via the existing picker; guest state is not migrated automatically.
+
+## CRONCH4 landscape experiment
+Changes the active guest display dimensions over the existing host resize protocol, not a transform of a portrait bitmap. Portrait and landscape have equal pixel counts for the chosen mode. Screen monitor metrics, DXGI mode queries and panel measurements follow current guest dimensions; the first accepted frame after mode change is a full refresh. Touch is blocked while the guest announces the new frame geometry. Android app pages no longer request a forced portrait orientation.
+This is a separate, debug-signed QA app. Windows 10 Mobile's own shell/app orientation behavior, rotation manager and DWM swapchain recreation still require a real-device check. No Windows files are bundled. This is not a claim of verified shell reflow.
