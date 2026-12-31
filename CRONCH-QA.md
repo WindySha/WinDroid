@@ -27,3 +27,8 @@ Physical Android rotation, Windows layout at native mode, touch and guest haptic
 ## 中文说明
 
 CRONCH 测试分支保留原项目 GPL-3.0 许可、作者及历史。APK 不包含 Windows 镜像；请使用合法获得的兼容镜像。Android 端支持系统旋转，并保留状态栏及导航栏；显示区域按比例适配安全范围，触摸坐标随显示尺寸转换。Windows 来宾系统的分辨率仍在启动时确定，横屏仅代表宿主适配，尚未验证来宾系统实时横屏重排。原生安全区域分辨率在重新启动 Windows 后生效，也可关闭恢复 1440×2560。仅合并连续待处理移动事件，不丢弃按下、抬起及取消事件。振动开关仅转发 Windows 的真实请求，并尊重 Android 振动设置。使用独立安装包名，保留原项目图标，不能覆盖原版。实机尚需验证。
+
+## CRONCH3 isolated QA
+- New downloads are verified using the existing pack checks, then copied into the public Android Downloads/WinDroid folder before private-image cleanup. Low storage or a failed copy must not prevent guest installation. No Windows image is bundled.
+- Render-thread frame mailbox aligns drawing to display ticks, coalesces damage, clips rectangles and fully refreshes on a new frame buffer. Host burst tests verify bounded queued draws; phone FPS is not yet measured.
+- Separate package ID protects existing guest files from incompatible debug signing keys. Import a saved pack via the existing picker; guest state is not migrated automatically.
