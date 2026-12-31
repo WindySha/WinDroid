@@ -10,7 +10,7 @@ struct Panel {
     u32 dpi[2] = {};           // the glass', across and down
     u32 angular_dpi[2] = {};   // at which a pixel of 96 DPI looks as at 28 inches
 };
-const Panel& panel();
+Panel panel();
 
 // The names of the monitor behind it, the same wherever they are asked for (nt/pnp.cpp lists the interface).
 constexpr char16_t kMonitorId[] = u"DISPLAY\\Default_Monitor\\1&0&0&UID0";

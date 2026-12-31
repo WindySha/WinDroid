@@ -46,6 +46,7 @@ void resize_screen(i32 w, i32 h) {
     const Rect old{0, 0, d.w, d.h};
     d.w = w;
     d.h = h;
+    d.flips = 0;  // the first new-size scanout must refresh every pixel
     paint_background(w, h);
     d.dirty = Rect{0, 0, w, h};
     if (!session_has(SLOT_SHARED) || !session_has(SLOT_WINDOWS) || !session_has(SLOT_QUEUES)) return;

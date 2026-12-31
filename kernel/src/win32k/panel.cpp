@@ -53,14 +53,11 @@ Details measure() {
     return d;
 }
 
-const Details& details() {
-    static const Details d = measure();
-    return d;
-}
+Details details() { return measure(); }
 
 }  // namespace
 
-const Panel& panel() { return details(); }
+Panel panel() { return details(); }
 
 // NtGdiGetCurrentDpiInfo(monitor, info*): an NTSTATUS
 NTSYS(NtGdiGetCurrentDpiInfo) {
@@ -83,7 +80,7 @@ NTSYS(NtGdiGetCurrentDpiInfo) {
         return st::INVALID_HANDLE;
     }
     if (!c.arg(1)) return st::ACCESS_VIOLATION;
-    const Details& d = details();
+    const Details d = details();
     Info i{};
     i.unscaled[0] = i.unscaled[1] = 100;
     i.scale = i.suggested = d.scale;
