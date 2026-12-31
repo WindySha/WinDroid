@@ -366,6 +366,8 @@
     <string name="native_resolution_about">On (default): Windows has the shape of this phone’s screen. Off: 1440×2560 (16:9), for which Windows 10 Mobile was designed. Try that if the Start screen or another part looks wrong. Applies from the next start.</string>
     <string name="extend_cutout">Extend into status bar &amp; camera cutout</string>
     <string name="extend_cutout_about">Only with the native resolution. When off (default), Windows stays below the status bar and camera cutout. When on, it uses the full screen height, and the camera may cover a part of it.</string>
+    <string name="guest_vibration">Allow Windows vibration</string>
+    <string name="guest_vibration_about">Allow Windows to use the phone’s vibration motor. Turning this off stops any current vibration.</string>
     <string name="display_restart_message">The new resolution applies from the next start of Windows.</string>
 
     <!-- Host CPU & OS architecture -->
