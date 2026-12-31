@@ -28,11 +28,13 @@
 #include <string>
 #include <vector>
 
+#include "../boot.hpp"
 #include "../log.hpp"
 #include "../spawn.hpp"
 #include "../vm.hpp"
 #include "../wow/wow.hpp"
 #include "session.hpp"
+#include "window.hpp"
 
 namespace pn::win32k {
 
@@ -55,6 +57,9 @@ struct Link {  // to one Vulkan process
     int sock = -1, pid = -1;
     Header* header = nullptr;
     u64 base = 0;
+    u8* hdr_pq = nullptr;
+    size_t hdr_pq_size = 0;
+    u32 hdr_pq_pitch = 0;
     std::vector<u64> arenas;
     bool counted = false;  // among the losses
     ~Link() {
@@ -63,6 +68,7 @@ struct Link {  // to one Vulkan process
         ::close(sock);  // which ends that process,
         if (there && header && header->lost) kill(pid, SIGKILL);  // unless it hangs
         for (u64 at : arenas) AddressSpace::get().unmap_view(at);
+        if (hdr_pq) munmap(hdr_pq, hdr_pq_size);
         if (base) AddressSpace::get().unmap_view(base);
     }
     // Whether it is still there. Its socket is closed when it has ended, however it did.
@@ -124,8 +130,41 @@ std::shared_ptr<Link> start(std::string& why) {
             l->header->skip_self_test = 1;
             l->header->use_copy = session().use_copy.load(std::memory_order_acquire) ? 1 : 0;
         }
+        int pq_fd = -1;
+        {
+            std::u16string path = upcase(process().image_path);
+            const auto slash = path.find_last_of(u'\\');
+            const std::u16string name = slash == std::u16string::npos ? path : path.substr(slash + 1);
+            l->header->hdr_enable = (g_config.hdr && name == u"DWM.EXE") ? 1 : 0;
+            if (l->header->hdr_enable && screen_w() > 0 && screen_h() > 0) {
+                const u32 pw = static_cast<u32>(screen_w()), ph = static_cast<u32>(screen_h());
+                const size_t sz = size_t(pw) * size_t(ph) * 4;
+                pq_fd = static_cast<int>(syscall(SYS_memfd_create, "w10m-hdr-pq", MFD_CLOEXEC));
+                if (pq_fd >= 0 && ftruncate(pq_fd, static_cast<off_t>(sz)) == 0) {
+                    void* pm = mmap(nullptr, sz, PROT_READ | PROT_WRITE, MAP_SHARED, pq_fd, 0);
+                    if (pm != MAP_FAILED) {
+                        l->hdr_pq = static_cast<u8*>(pm);
+                        l->hdr_pq_size = sz;
+                        l->hdr_pq_pitch = pw * 4;
+                        l->header->hdr_pq_w = pw;
+                        l->header->hdr_pq_h = ph;
+                    } else {
+                        ::close(pq_fd);
+                        pq_fd = -1;
+                    }
+                } else if (pq_fd >= 0) {
+                    ::close(pq_fd);
+                    pq_fd = -1;
+                }
+            }
+        }
         if (const char* n = std::getenv("POCKETNT_GPU_FAIL")) l->header->fail_shader = static_cast<u32>(std::atoi(n));
-        pid = spawn_gpu({sv[1], mem, log_fd()});
+        if (pq_fd >= 0) {
+            pid = spawn_gpu({sv[1], mem, log_fd(), pq_fd});
+            ::close(pq_fd);
+        } else {
+            pid = spawn_gpu({sv[1], mem, log_fd()});
+        }
         ::close(sv[1]);
         l->sock = sv[0];
     }
@@ -224,6 +263,27 @@ bool gpu_fit() {
     std::string why;
     if (first && !(g_first = start(why))) return give_up(why), false;
     return true;
+}
+
+bool dwm_hdr_presented() {
+    std::lock_guard lk(g_mu);
+    for (auto& [n, l] : g_links) {
+        // One that is lost has shown nothing since: what comes now was drawn without it.
+        if (l && l->header && l->header->hdr_enable && l->header->hdr_presented && l->hdr_pq && l->alive()) return true;
+    }
+    return false;
+}
+
+const u8* dwm_hdr_pq_pixels(u32& pitch) {
+    std::lock_guard lk(g_mu);
+    for (auto& [n, l] : g_links) {
+        if (l && l->header && l->header->hdr_enable && l->header->hdr_presented && l->hdr_pq && l->alive()) {
+            pitch = l->hdr_pq_pitch;
+            return l->hdr_pq;
+        }
+    }
+    pitch = 0;
+    return nullptr;
 }
 
 bool is_start() {

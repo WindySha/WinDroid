@@ -10,6 +10,17 @@
 /// 128-row bands avoids the shift for both full-frame and large partial updates.
 pub const UPLOAD_BAND_ROWS: i32 = 128;
 
+/// Checks whether an EGL extension list contains the exact space-delimited token `ext`.
+pub fn has_egl_extension(extensions: &str, ext: &str) -> bool {
+    extensions.split_whitespace().any(|e| e == ext)
+}
+
+/// Returns whether both extensions required for BT.2020 PQ EGL surfaces are advertised.
+pub fn supports_bt2020_pq_extensions(extensions: &str) -> bool {
+    has_egl_extension(extensions, "EGL_KHR_gl_colorspace")
+        && has_egl_extension(extensions, "EGL_EXT_gl_colorspace_bt2020_pq")
+}
+
 /// Splits the vertical row range `[top, bottom)` into `(y, rows)` bands of at most `max_rows`.
 pub fn upload_bands(top: i32, bottom: i32, max_rows: i32) -> impl Iterator<Item = (i32, i32)> {
     let step = max_rows.max(1);
@@ -52,10 +63,55 @@ pub unsafe fn copy_row(mut from: *const u8, mut to: *mut u8, n: usize) {
     }
 }
 
+/// From R10G10B10A2 with BT.2020 and PQ (what Windows shows with HDR on) to sRGB, for a window that shows no HDR:
+/// 203 nits are its white, and what is brighter is cut off there.
+pub struct PqToSrgb {
+    /// Of a 10-bit PQ value, with 1 for 203 nits.
+    linear: Vec<f32>,
+    /// Of a linear value from 0 to 1, in 4096 steps.
+    srgb: Vec<u8>,
+}
+
+impl Default for PqToSrgb {
+    fn default() -> Self {
+        let linear = |i: u32| {
+            let p = (i as f64 / 1023.0).powf(4096.0 / (2523.0 * 128.0));
+            let l = ((p - 3424.0 / 4096.0).max(0.0) / (2413.0 / 128.0 - 2392.0 / 128.0 * p)).powf(16384.0 / 2610.0);
+            (l * 10000.0 / 203.0) as f32
+        };
+        let srgb = |i: u32| {
+            let l = i as f64 / 4095.0;
+            let v = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+            (v * 255.0).round() as u8
+        };
+        Self { linear: (0..1024).map(linear).collect(), srgb: (0..4096).map(srgb).collect() }
+    }
+}
+
+impl PqToSrgb {
+    /// One pixel: red in the lowest 10 bits, to red in the lowest 8.
+    pub fn pixel(&self, p: u32) -> u32 {
+        let [r, g, b] = [p, p >> 10, p >> 20].map(|v| self.linear[(v & 1023) as usize]);
+        let out = |l: f32| self.srgb[(l.clamp(0.0, 1.0) * 4095.0 + 0.5) as usize] as u32;
+        out(1.660491 * r - 0.587641 * g - 0.07285 * b)
+            | out(-0.12455 * r + 1.1329 * g - 0.008349 * b) << 8
+            | out(-0.018151 * r - 0.100579 * g + 1.11873 * b) << 16
+            | 0xFF000000
+    }
+
+    /// # Safety
+    /// As for `copy_row`.
+    pub unsafe fn row(&self, from: *const u8, to: *mut u8, n: usize) {
+        for i in 0..n {
+            (to as *mut u32).add(i).write_unaligned(self.pixel((from as *const u32).add(i).read_unaligned()));
+        }
+    }
+}
+
 #[cfg(target_os = "android")]
 mod android {
-    use super::{copy_row, upload_bands, UPLOAD_BAND_ROWS};
-    use std::ffi::c_void;
+    use super::{copy_row, supports_bt2020_pq_extensions, upload_bands, PqToSrgb, UPLOAD_BAND_ROWS};
+    use std::ffi::{c_char, c_void, CStr};
     use std::ptr;
 
     #[repr(C)]
@@ -104,19 +160,24 @@ mod android {
     const EGL_RED_SIZE: EGLint = 0x3024;
     const EGL_GREEN_SIZE: EGLint = 0x3023;
     const EGL_BLUE_SIZE: EGLint = 0x3022;
+    const EGL_ALPHA_SIZE: EGLint = 0x3021;
     const EGL_SURFACE_TYPE: EGLint = 0x3033;
     const EGL_WINDOW_BIT: EGLint = 0x0004;
     const EGL_RENDERABLE_TYPE: EGLint = 0x3040;
     const EGL_OPENGL_ES3_BIT: EGLint = 0x0040;
     const EGL_NONE: EGLint = 0x3038;
     const EGL_CONTEXT_CLIENT_VERSION: EGLint = 0x3098;
+    const EGL_EXTENSIONS: EGLint = 0x3055;
     const EGL_WIDTH: EGLint = 0x3057;
     const EGL_HEIGHT: EGLint = 0x3056;
+    const EGL_GL_COLORSPACE_KHR: EGLint = 0x309D;
+    const EGL_GL_COLORSPACE_BT2020_PQ_EXT: EGLint = 0x3340;
 
     #[link(name = "EGL")]
     extern "C" {
         fn eglGetDisplay(display_id: *mut c_void) -> EGLDisplay;
         fn eglInitialize(dpy: EGLDisplay, major: *mut EGLint, minor: *mut EGLint) -> EGLBoolean;
+        fn eglQueryString(dpy: EGLDisplay, name: EGLint) -> *const c_char;
         fn eglChooseConfig(dpy: EGLDisplay, attrib_list: *const EGLint, configs: *mut EGLConfig, config_size: EGLint, num_config: *mut EGLint) -> EGLBoolean;
         fn eglCreateWindowSurface(dpy: EGLDisplay, config: EGLConfig, win: *mut c_void, attrib_list: *const EGLint) -> EGLSurface;
         fn eglCreateContext(dpy: EGLDisplay, config: EGLConfig, share_context: EGLContext, attrib_list: *const EGLint) -> EGLContext;
@@ -138,6 +199,9 @@ mod android {
     const GL_UNSIGNED_BYTE: GLenum = 0x1401;
     const GL_RGBA: GLenum = 0x1908;
     const GL_RGBA8: GLint = 0x8058;
+    const GL_RGB10_A2: GLint = 0x8059;
+    const GL_UNSIGNED_INT_2_10_10_10_REV: GLenum = 0x8368;
+    const FRAME_FORMAT_RGB10A2_PQ: i32 = 1;
     const GL_LINEAR: GLint = 0x2601;
     const GL_CLAMP_TO_EDGE: GLint = 0x812F;
     const GL_TEXTURE_MAG_FILTER: GLenum = 0x2800;
@@ -198,15 +262,83 @@ void main() {\n\
     o_color = vec4(c.b, c.g, c.r, 1.0);\n\
 }\n\0";
 
+    // Maps the kernel's sRGB BT.709 BGRA8 frame into BT.2020 ST 2084 PQ (SDR reference white = 203 nits).
+    const FRAG_SRC_HDR_PQ: &[u8] = b"#version 300 es\n\
+precision highp float;\n\
+in vec2 v_uv;\n\
+uniform sampler2D u_tex;\n\
+out vec4 o_color;\n\
+vec3 srgb_to_linear(vec3 v) {\n\
+    vec3 lo = v / 12.92;\n\
+    vec3 hi = pow((v + 0.055) / 1.055, vec3(2.4));\n\
+    return mix(lo, hi, step(vec3(0.04045), v));\n\
+}\n\
+void main() {\n\
+    vec4 c = texture(u_tex, v_uv);\n\
+    vec3 lin709 = srgb_to_linear(vec3(c.b, c.g, c.r));\n\
+    const mat3 k709To2020 = mat3(\n\
+        0.6274040, 0.0690970, 0.0163916,\n\
+        0.3292820, 0.9195400, 0.0880132,\n\
+        0.0433136, 0.0113612, 0.8955950\n\
+    );\n\
+    vec3 scaled = clamp(k709To2020 * lin709 * 0.0203, 0.0, 1.0);\n\
+    const float m1 = 2610.0 / 16384.0;\n\
+    const float m2 = 2523.0 / 4096.0 * 128.0;\n\
+    const float c1 = 3424.0 / 4096.0;\n\
+    const float c2 = 2413.0 / 4096.0 * 32.0;\n\
+    const float c3 = 2392.0 / 4096.0 * 32.0;\n\
+    vec3 p = pow(scaled, vec3(m1));\n\
+    vec3 pq = pow((c1 + c2 * p) / (1.0 + c3 * p), vec3(m2));\n\
+    o_color = vec4(pq, 1.0);\n\
+}\n\0";
+
+    const FRAG_SRC_PQ_PASSTHROUGH: &[u8] = b"#version 300 es\n\
+precision highp float;\n\
+in vec2 v_uv;\n\
+uniform sampler2D u_tex;\n\
+out vec4 o_color;\n\
+void main() {\n\
+    vec4 c = texture(u_tex, v_uv);\n\
+    o_color = vec4(c.rgb, 1.0);\n\
+}\n\0";
+
+    // As PqToSrgb: for a window without HDR, while Windows runs with it.
+    const FRAG_SRC_PQ_TO_SRGB: &[u8] = b"#version 300 es\n\
+precision highp float;\n\
+in vec2 v_uv;\n\
+uniform sampler2D u_tex;\n\
+out vec4 o_color;\n\
+void main() {\n\
+    const float m1 = 2610.0 / 16384.0;\n\
+    const float m2 = 2523.0 / 4096.0 * 128.0;\n\
+    const float c1 = 3424.0 / 4096.0;\n\
+    const float c2 = 2413.0 / 4096.0 * 32.0;\n\
+    const float c3 = 2392.0 / 4096.0 * 32.0;\n\
+    vec3 p = pow(texture(u_tex, v_uv).rgb, vec3(1.0 / m2));\n\
+    vec3 lin2020 = pow(max(p - c1, 0.0) / (c2 - c3 * p), vec3(1.0 / m1)) * (10000.0 / 203.0);\n\
+    const mat3 k2020To709 = mat3(\n\
+        1.6604910, -0.1245505, -0.0181508,\n\
+        -0.5876411, 1.1328999, -0.1005789,\n\
+        -0.0728499, -0.0083494, 1.1187297\n\
+    );\n\
+    vec3 v = clamp(k2020To709 * lin2020, 0.0, 1.0);\n\
+    vec3 lo = v * 12.92;\n\
+    vec3 hi = 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055;\n\
+    o_color = vec4(mix(lo, hi, step(vec3(0.0031308), v)), 1.0);\n\
+}\n\0";
+
     struct GlState {
         dpy: EGLDisplay,
         surf: EGLSurface,
         ctx: EGLContext,
         prog: GLuint,
+        /// For frames in PQ; without HDR it is made for the first of them.
+        prog_pq: GLuint,
         vao: GLuint,
         tex: GLuint,
         tex_w: i32,
         tex_h: i32,
+        tex_fmt: i32,
     }
 
     impl GlState {
@@ -226,13 +358,17 @@ void main() {\n\
             Some(s)
         }
 
-        unsafe fn new(anw: *mut c_void) -> Option<Self> {
-            let dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-            if dpy == EGL_NO_DISPLAY { return None; }
-            let mut maj = 0;
-            let mut min = 0;
-            if eglInitialize(dpy, &mut maj, &mut min) == EGL_FALSE { return None; }
-            let cfg_attrs = [
+        unsafe fn try_init(dpy: EGLDisplay, anw: *mut c_void, hdr: bool) -> Option<Self> {
+            let cfg_attrs_hdr = [
+                EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+                EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+                EGL_RED_SIZE, 10,
+                EGL_GREEN_SIZE, 10,
+                EGL_BLUE_SIZE, 10,
+                EGL_ALPHA_SIZE, 2,
+                EGL_NONE,
+            ];
+            let cfg_attrs_sdr = [
                 EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
                 EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
                 EGL_RED_SIZE, 8,
@@ -240,12 +376,18 @@ void main() {\n\
                 EGL_BLUE_SIZE, 8,
                 EGL_NONE,
             ];
+            let cfg_attrs = if hdr { cfg_attrs_hdr.as_ptr() } else { cfg_attrs_sdr.as_ptr() };
             let mut cfg: EGLConfig = ptr::null_mut();
             let mut n = 0;
-            if eglChooseConfig(dpy, cfg_attrs.as_ptr(), &mut cfg, 1, &mut n) == EGL_FALSE || n == 0 {
+            if eglChooseConfig(dpy, cfg_attrs, &mut cfg, 1, &mut n) == EGL_FALSE || n == 0 {
                 return None;
             }
-            let surf = eglCreateWindowSurface(dpy, cfg, anw, ptr::null());
+            let surf_attrs_hdr = [
+                EGL_GL_COLORSPACE_KHR, EGL_GL_COLORSPACE_BT2020_PQ_EXT,
+                EGL_NONE,
+            ];
+            let surf_attrs = if hdr { surf_attrs_hdr.as_ptr() } else { ptr::null() };
+            let surf = eglCreateWindowSurface(dpy, cfg, anw, surf_attrs);
             if surf == EGL_NO_SURFACE { return None; }
             let ctx_attrs = [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE];
             let ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctx_attrs.as_ptr());
@@ -261,27 +403,19 @@ void main() {\n\
             // DWM already paces frames to the display clock; avoid stalling an extra VSync here.
             eglSwapInterval(dpy, 0);
 
-            let vs = match Self::compile(GL_VERTEX_SHADER, VERT_SRC) {
-                Some(v) => v,
+            let prog = Self::link_program(VERT_SRC, if hdr { FRAG_SRC_HDR_PQ } else { FRAG_SRC });
+            let prog = match prog {
+                Some(p) => p,
                 None => { Self::teardown_egl(dpy, surf, ctx); return None; }
             };
-            let fs = match Self::compile(GL_FRAGMENT_SHADER, FRAG_SRC) {
-                Some(f) => f,
-                None => { glDeleteShader(vs); Self::teardown_egl(dpy, surf, ctx); return None; }
+            let prog_pq = if hdr {
+                match Self::link_program(VERT_SRC, FRAG_SRC_PQ_PASSTHROUGH) {
+                    Some(p) => p,
+                    None => { Self::teardown_egl(dpy, surf, ctx); return None; }
+                }
+            } else {
+                0
             };
-            let prog = glCreateProgram();
-            glAttachShader(prog, vs);
-            glAttachShader(prog, fs);
-            glLinkProgram(prog);
-            glDeleteShader(vs);
-            glDeleteShader(fs);
-            let mut ok = 0;
-            glGetProgramiv(prog, GL_LINK_STATUS, &mut ok);
-            if ok == 0 {
-                glDeleteProgram(prog);
-                Self::teardown_egl(dpy, surf, ctx);
-                return None;
-            }
             let mut vao = 0;
             glGenVertexArrays(1, &mut vao);
             let mut tex = 0;
@@ -294,7 +428,46 @@ void main() {\n\
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
             glUseProgram(prog);
             glBindVertexArray(vao);
-            Some(Self { dpy, surf, ctx, prog, vao, tex, tex_w: 0, tex_h: 0 })
+            Some(Self { dpy, surf, ctx, prog, prog_pq, vao, tex, tex_w: 0, tex_h: 0, tex_fmt: -1 })
+        }
+
+        unsafe fn link_program(vert_src: &[u8], frag_src: &[u8]) -> Option<GLuint> {
+            let vs = Self::compile(GL_VERTEX_SHADER, vert_src)?;
+            let fs = match Self::compile(GL_FRAGMENT_SHADER, frag_src) {
+                Some(f) => f,
+                None => { glDeleteShader(vs); return None; }
+            };
+            let prog = glCreateProgram();
+            glAttachShader(prog, vs);
+            glAttachShader(prog, fs);
+            glLinkProgram(prog);
+            glDeleteShader(vs);
+            glDeleteShader(fs);
+            let mut ok = 0;
+            glGetProgramiv(prog, GL_LINK_STATUS, &mut ok);
+            if ok == 0 {
+                glDeleteProgram(prog);
+                return None;
+            }
+            Some(prog)
+        }
+
+        unsafe fn new(anw: *mut c_void, request_hdr: bool) -> Option<Self> {
+            let dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+            if dpy == EGL_NO_DISPLAY { return None; }
+            let mut maj = 0;
+            let mut min = 0;
+            if eglInitialize(dpy, &mut maj, &mut min) == EGL_FALSE { return None; }
+            if request_hdr {
+                let raw = eglQueryString(dpy, EGL_EXTENSIONS);
+                let exts = if raw.is_null() { "" } else { CStr::from_ptr(raw).to_str().unwrap_or("") };
+                if supports_bt2020_pq_extensions(exts) {
+                    if let Some(gl) = Self::try_init(dpy, anw, true) {
+                        return Some(gl);
+                    }
+                }
+            }
+            Self::try_init(dpy, anw, false)
         }
 
         unsafe fn teardown_egl(dpy: EGLDisplay, surf: EGLSurface, ctx: EGLContext) {
@@ -305,30 +478,41 @@ void main() {\n\
 
         /// Uploads `[left, right) x [top, bottom)` in 128-row bands so both full-frame and large
         /// partial updates avoid the Android 16 VM GPU 3-page (12,288-byte) read-offset bug.
-        unsafe fn upload_rect(&self, from: *const u8, stride: i32, left: i32, top: i32, right: i32, bottom: i32) {
+        unsafe fn upload_rect(&self, from: *const u8, stride: i32, left: i32, top: i32, right: i32, bottom: i32, gl_type: GLenum) {
             let w = right - left;
             if w <= 0 || bottom <= top {
                 return;
             }
             for (y, rows) in upload_bands(top, bottom, UPLOAD_BAND_ROWS) {
                 let sub = from.add(y as usize * stride as usize + left as usize * 4);
-                glTexSubImage2D(GL_TEXTURE_2D, 0, left, y, w, rows, GL_RGBA, GL_UNSIGNED_BYTE, sub as *const c_void);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, left, y, w, rows, GL_RGBA, gl_type, sub as *const c_void);
             }
         }
 
-        unsafe fn draw(&mut self, from: *const u8, stride: i32, width: i32, height: i32, left: i32, top: i32, right: i32, bottom: i32) -> i32 {
+        unsafe fn draw(&mut self, from: *const u8, stride: i32, width: i32, height: i32, left: i32, top: i32, right: i32, bottom: i32, format: i32) -> i32 {
             if width <= 0 || height <= 0 || stride < width.saturating_mul(4) || (stride & 3) != 0 {
                 return -1;
             }
+            let use_pq = format == FRAME_FORMAT_RGB10A2_PQ;
+            if use_pq && self.prog_pq == 0 {
+                match Self::link_program(VERT_SRC, FRAG_SRC_PQ_TO_SRGB) {
+                    Some(p) => self.prog_pq = p,
+                    None => return -1,
+                }
+            }
+            let internal_fmt = if use_pq { GL_RGB10_A2 } else { GL_RGBA8 };
+            let gl_type = if use_pq { GL_UNSIGNED_INT_2_10_10_10_REV } else { GL_UNSIGNED_BYTE };
+            let eff_fmt = if use_pq { FRAME_FORMAT_RGB10A2_PQ } else { 0 };
             let began = std::time::Instant::now();
             glBindTexture(GL_TEXTURE_2D, self.tex);
             glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
-            if self.tex_w != width || self.tex_h != height {
+            if self.tex_w != width || self.tex_h != height || self.tex_fmt != eff_fmt {
                 // Allocate empty storage first, then upload in 128-row bands (see UPLOAD_BAND_ROWS).
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr::null());
+                glTexImage2D(GL_TEXTURE_2D, 0, internal_fmt, width, height, 0, GL_RGBA, gl_type, ptr::null());
                 self.tex_w = width;
                 self.tex_h = height;
-                self.upload_rect(from, stride, 0, 0, width, height);
+                self.tex_fmt = eff_fmt;
+                self.upload_rect(from, stride, 0, 0, width, height, gl_type);
             } else {
                 let l = left.clamp(0, width);
                 let t = top.clamp(0, height);
@@ -340,10 +524,10 @@ void main() {\n\
                     if dirty_px * 2 >= total_px {
                         // Orphan/ghost texture storage on large updates so the GPU does not stall waiting
                         // for the prior frame, then upload in 128-row bands to stay pixel-exact on the VM.
-                        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr::null());
-                        self.upload_rect(from, stride, 0, 0, width, height);
+                        glTexImage2D(GL_TEXTURE_2D, 0, internal_fmt, width, height, 0, GL_RGBA, gl_type, ptr::null());
+                        self.upload_rect(from, stride, 0, 0, width, height, gl_type);
                     } else {
-                        self.upload_rect(from, stride, l, t, r, b);
+                        self.upload_rect(from, stride, l, t, r, b, gl_type);
                     }
                 }
             }
@@ -354,7 +538,7 @@ void main() {\n\
             if sw > 0 && sh > 0 {
                 glViewport(0, 0, sw, sh);
             }
-            glUseProgram(self.prog);
+            glUseProgram(if use_pq { self.prog_pq } else { self.prog });
             glBindVertexArray(self.vao);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             let took = began.elapsed().as_micros() as i32;
@@ -369,6 +553,9 @@ void main() {\n\
                 glDeleteTextures(1, &self.tex);
                 glDeleteVertexArrays(1, &self.vao);
                 glDeleteProgram(self.prog);
+                if self.prog_pq != 0 {
+                    glDeleteProgram(self.prog_pq);
+                }
                 Self::teardown_egl(self.dpy, self.surf, self.ctx);
             }
         }
@@ -376,17 +563,19 @@ void main() {\n\
 
     struct WindowState {
         anw: *mut c_void,
+        hdr: bool,
         gl: Option<GlState>,
         gl_tried: bool,
         cpu_geom: (i32, i32),
+        cpu_pq: Option<PqToSrgb>,
     }
 
-    /// `Native.open(Surface): Long`, 0 if it is gone.
+    /// `Native.open(Surface, hdr): Long`, 0 if it is gone.
     #[no_mangle]
-    unsafe extern "system" fn Java_run_w10m_app_Native_open(env: Env, _: *mut c_void, surface: *mut c_void) -> i64 {
+    unsafe extern "system" fn Java_run_w10m_app_Native_open(env: Env, _: *mut c_void, surface: *mut c_void, hdr: u8) -> i64 {
         let anw = ANativeWindow_fromSurface(env, surface);
         if anw.is_null() { return 0; }
-        Box::into_raw(Box::new(WindowState { anw, gl: None, gl_tried: false, cpu_geom: (0, 0) })) as i64
+        Box::into_raw(Box::new(WindowState { anw, hdr: hdr != 0, gl: None, gl_tried: false, cpu_geom: (0, 0), cpu_pq: None })) as i64
     }
 
     #[no_mangle]
@@ -403,7 +592,7 @@ void main() {\n\
     /// memory is as large as it says.
     #[no_mangle]
     #[allow(clippy::too_many_arguments)]
-    unsafe extern "system" fn Java_run_w10m_app_Native_draw(env: Env, _: *mut c_void, handle: i64, picture: *mut c_void, stride: i32, width: i32, height: i32, left: i32, top: i32, right: i32, bottom: i32) -> i32 {
+    unsafe extern "system" fn Java_run_w10m_app_Native_draw(env: Env, _: *mut c_void, handle: i64, picture: *mut c_void, stride: i32, width: i32, height: i32, left: i32, top: i32, right: i32, bottom: i32, format: i32) -> i32 {
         if handle == 0 { return -1; }
         let state = &mut *(handle as *mut WindowState);
         let address: extern "system" fn(Env, *mut c_void) -> *const u8 = std::mem::transmute((**env)[GET_DIRECT_BUFFER_ADDRESS]);
@@ -412,10 +601,10 @@ void main() {\n\
 
         if !state.gl_tried {
             state.gl_tried = true;
-            state.gl = GlState::new(state.anw);
+            state.gl = GlState::new(state.anw, state.hdr);
         }
         if let Some(gl) = state.gl.as_mut() {
-            let took = gl.draw(from, stride, width, height, left, top, right, bottom);
+            let took = gl.draw(from, stride, width, height, left, top, right, bottom, format);
             if took >= 0 { return took; }
             // Surface lost or swap failed; drop GL state so next surface recreates cleanly.
             state.gl = None;
@@ -441,7 +630,12 @@ void main() {\n\
             for y in top..bottom {
                 let src = from.add(y as usize * stride as usize + left as usize * 4);
                 let dst = (b.bits as *mut u8).add((y as usize * b.stride as usize + left as usize) * 4);
-                copy_row(src, dst, (right - left).max(0) as usize);
+                let n = (right - left).max(0) as usize;
+                if format == FRAME_FORMAT_RGB10A2_PQ {
+                    state.cpu_pq.get_or_insert_with(PqToSrgb::default).row(src, dst, n);
+                } else {
+                    copy_row(src, dst, n);
+                }
             }
         }
         let took = began.elapsed().as_micros() as i32;
@@ -451,7 +645,59 @@ void main() {\n\
 
 #[cfg(test)]
 mod tests {
-    use super::{upload_bands, UPLOAD_BAND_ROWS};
+    use super::{has_egl_extension, supports_bt2020_pq_extensions, upload_bands, PqToSrgb, UPLOAD_BAND_ROWS};
+
+    /// sRGB to a pixel in PQ, as the GPU process and the shader for an HDR window do it (ITU-R BT.2408: white is 203 nits).
+    fn to_pq(rgb: [u8; 3]) -> [f64; 3] {
+        let [r, g, b] = rgb.map(|v| v as f64 / 255.0).map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+        [
+            0.627404 * r + 0.329282 * g + 0.0433136 * b,
+            0.069097 * r + 0.91954 * g + 0.0113612 * b,
+            0.0163916 * r + 0.0880132 * g + 0.895595 * b,
+        ]
+        .map(|l| (l * 0.0203).powf(2610.0 / 16384.0))
+        .map(|p| ((3424.0 / 4096.0 + 2413.0 / 128.0 * p) / (1.0 + 2392.0 / 128.0 * p)).powf(2523.0 / 32.0))
+    }
+
+    #[test]
+    fn pq_comes_back_as_srgb() {
+        // From BT.2408, table 1: 203 nits are 58 % PQ. From ST 2084: 100 nits are 0.508, 10000 are 1.
+        assert!((to_pq([255; 3])[1] - 0.5807).abs() < 0.0005, "{:?}", to_pq([255; 3]));
+        let c = PqToSrgb::default();
+        assert!((c.linear[1023] - 10000.0 / 203.0).abs() < 0.01);
+        assert!((c.linear[520] * 203.0 - 100.0).abs() < 1.0, "{}", c.linear[520] * 203.0);
+        assert_eq!(c.linear[0], 0.0);
+
+        let levels = [0u8, 1, 8, 32, 64, 100, 128, 180, 220, 254, 255];
+        for r in levels {
+            for g in levels {
+                for b in levels {
+                    let [x, y, z] = to_pq([r, g, b]).map(|v| (v * 1023.0).round() as u32);
+                    let p = c.pixel(x | y << 10 | z << 20 | 3 << 30).to_le_bytes();
+                    // A step of the 10 bits is about 1 % of the light, also of that which the matrix takes away from another colour.
+                    let light = |v: u8| (v as f64 / 255.0).powf(2.2);
+                    let most = light(r.max(g).max(b));
+                    for (&is, was) in p.iter().zip([r, g, b]) {
+                        assert!(is.abs_diff(was) <= 2 || (light(is) - light(was)).abs() < 0.012 * most, "{p:?} for {:?}", [r, g, b]);
+                        assert!(is.abs_diff(was) <= 2 || r != g || g != b, "{p:?} for the grey {r}");
+                    }
+                    assert_eq!(p[3], 255);
+                }
+            }
+        }
+        assert_eq!(c.pixel(0x3FFFFFFF), 0xFFFFFFFF); // brighter than white
+    }
+
+    #[test]
+    fn egl_extension_check_is_token_exact() {
+        let exts = "EGL_KHR_gl_colorspace EGL_EXT_gl_colorspace_bt2020_pq EGL_KHR_image";
+        assert!(has_egl_extension(exts, "EGL_KHR_gl_colorspace"));
+        assert!(!has_egl_extension(exts, "EGL_KHR_gl"));
+        assert!(supports_bt2020_pq_extensions(exts));
+        assert!(!supports_bt2020_pq_extensions("EGL_KHR_gl_colorspace"));
+        assert!(!supports_bt2020_pq_extensions("EGL_EXT_gl_colorspace_bt2020_pq"));
+        assert!(!supports_bt2020_pq_extensions(""));
+    }
 
     #[test]
     fn upload_bands_covers_exact_rows() {

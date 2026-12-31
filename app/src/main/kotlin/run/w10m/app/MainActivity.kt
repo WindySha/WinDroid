@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.ColorStateList
@@ -77,6 +78,7 @@ class MainActivity : Activity() {
         screen.onSeen = { yes ->
             surfaceReady = yes
             applyDisplayRefreshRate()
+            if (yes) applyDisplayColorMode()
             // The page before this one can lose its surface after this one has got its own; Windows would stop drawing.
             if (session.page === this) session.seen(yes)
             updateSensors()
@@ -108,6 +110,7 @@ class MainActivity : Activity() {
         session.wifi.onAsk = ::askForNames
         session.wifi.onPanel = ::openNetworks
         applyDisplayRefreshRate()
+        applyDisplayColorMode()
         updateFpsHud()
         show(session.state)
 
@@ -199,6 +202,7 @@ class MainActivity : Activity() {
         resumed = true
         session.wifi.returned()
         applyDisplayRefreshRate()
+        applyDisplayColorMode()
         updateFpsHud()
         guide.look()
         askForCamera()
@@ -241,6 +245,17 @@ class MainActivity : Activity() {
             val text = "%.1f FPS · %dHz".format(java.util.Locale.ROOT, fps, session.targetRefreshRate())
             runOnUiThread { if (!isDestroyed && ::fpsBadge.isInitialized && session.windows.showFps) fpsBadge.text = text }
         }
+    }
+
+    /** Requests COLOR_MODE_HDR and a 10-bit BT.2020 PQ surface matched to the running session's HDR state, and gives both back after it. */
+    private fun applyDisplayColorMode() {
+        val seen = session.on || session.state == Session.State.Closing
+        val wantHdr = seen && session.hdrActive && supportsHdr10(this, display)
+        val mode = if (wantHdr) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
+        if (window.colorMode != mode) {
+            window.colorMode = mode
+        }
+        screen.setHdr(wantHdr)
     }
 
     /**
@@ -428,6 +443,7 @@ class MainActivity : Activity() {
         Look.dress(this, light = look.colors.light && !fullscreen)
         if (fullscreen || s == Session.State.Starting) screen.setResolution(session.sessionWidth, session.sessionHeight)
         window.insetsController?.apply { if (fullscreen) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars()) }
+        applyDisplayColorMode()
         placeMenu()
         applyDisplayRefreshRate()
         updateFpsHud()

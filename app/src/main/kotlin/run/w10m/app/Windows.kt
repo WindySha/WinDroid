@@ -75,6 +75,11 @@ class Windows(private val context: Context) {
         get() = choices.getBoolean("show_fps", false)
         set(on) = choices.edit().putBoolean("show_fps", on).apply()
 
+    /** Whether to enable opt-in 10-bit BT.2020 PQ HDR output on HDR10-capable displays. */
+    var hdr: Boolean
+        get() = choices.getBoolean("hdr", false)
+        set(on) = choices.edit().putBoolean("hdr", on).apply()
+
     var shareSensors: Boolean
         get() = choices.getBoolean("shareSensors", false)
         set(on) = choices.edit().putBoolean("shareSensors", on).apply()
@@ -894,7 +899,7 @@ class Windows(private val context: Context) {
     }
 
     /** Boots the phone. The kernel serves its screen on the abstract socket `socket`; see [Link]. */
-    fun startKernel(socket: String, width: Int, height: Int, refreshHz: Int = 60): Process {
+    fun startKernel(socket: String, width: Int, height: Int, refreshHz: Int = 60, useHdr: Boolean = false): Process {
         patchXboxConfig()
         syncOverlay()
         kernelLog.renameTo(File(context.filesDir, "kernel.last.log")) // what a restart was for
@@ -911,6 +916,7 @@ class Windows(private val context: Context) {
             environment()["TMPDIR"] = context.cacheDir.path
             environment()["POCKETNT_SCREEN_SIZE"] = "${width}x$height"
             environment()["POCKETNT_REFRESH_RATE"] = "${refreshHz.coerceIn(30, 240)}"
+            if (useHdr) environment()["POCKETNT_HDR"] = "1"
             environment()["POCKETNT_LOG_LIMIT"] = "4000000"
             if (showFps && verboseLog) environment()["POCKETNT_FLIPSTATS"] = "1"
             // Said in either case: a kernel that is older than the driver takes it for every program if nothing is said.

@@ -67,6 +67,8 @@
     <string name="refresh_rate_hz">%1$d Hz</string>
     <string name="show_fps">Show live FPS overlay</string>
     <string name="show_fps_about">Displays live frame rate in the top-left corner</string>
+    <string name="hdr_display">HDR display (experimental)</string>
+    <string name="hdr_display_about">10-bit BT.2020 PQ output on HDR10 displays with SDR fallback (applies from the next start of Windows)</string>
     <string name="settings_performance">Performance</string>
     <string name="aot_auto_compile">Auto-compile new or changed 32-bit libraries &amp; apps</string>
     <string name="aot_auto_compile_about">32-bit apps start faster. The first time takes several minutes and up to 15 GB of storage</string>
@@ -353,6 +355,7 @@
     <string name="installer_unknown_package">Unsupported file type. Choose an .appx, .appxbundle, .msix, .msixbundle, .xap, .cer, or .zip file.</string>
     <string name="installer_dep_badge">Dependency</string>
     <string name="installer_cert_badge">Certificate</string>
+    <string name="hdr_restart_message">The HDR display setting applies the next time Windows starts.</string>
 
     <!-- Display Resolution & Cutout -->
     <string name="settings_display">Display</string>

@@ -404,6 +404,14 @@ class SettingsActivity : Activity() {
                     askRestartForDisplay()
                 }
             }
+            if (supportsHdr10(this@SettingsActivity, display)) {
+                toggle(R.string.hdr_display, R.string.hdr_display_about, session.windows.hdr) { on ->
+                    if (session.windows.hdr != on) {
+                        session.windows.hdr = on
+                        askRestartForHdr()
+                    }
+                }
+            }
             heading(R.string.settings_performance)
             toggle(R.string.aot_auto_compile, R.string.aot_auto_compile_about, session.windows.autoCompileAot) { session.windows.autoCompileAot = it }
             addView(look.text().apply { setText(R.string.aot_precompile) }, look.full(16))
@@ -600,6 +608,11 @@ class SettingsActivity : Activity() {
     private fun askRestartForDisplay() {
         val same = session.targetResolution() == session.sessionWidth to session.sessionHeight
         if (session.state == Session.State.Running && !session.settingUp && !same) askPower(restart = true, why = getString(R.string.display_restart_message))
+    }
+
+    private fun askRestartForHdr() {
+        val same = session.windows.hdr == session.hdrActive
+        if (session.state == Session.State.Running && !session.settingUp && !same) askPower(restart = true, why = getString(R.string.hdr_restart_message))
     }
 
     private fun updateAotSummary() {

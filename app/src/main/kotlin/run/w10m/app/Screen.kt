@@ -4,10 +4,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.util.Log
+import android.view.Display
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -16,6 +19,32 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+
+/** Whether the display advertises HDR10 support. */
+@Suppress("DEPRECATION")
+internal fun supportsHdr10(context: Context, display: Display?): Boolean {
+    val d = display ?: context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+    if (d == null) {
+        Log.i("W10M.hdr", "supportsHdr10=false display=null")
+        return false
+    }
+    val hdr10 = Display.HdrCapabilities.HDR_TYPE_HDR10
+    val capTypes = d.hdrCapabilities?.supportedHdrTypes
+    val modeTypes = if (Build.VERSION.SDK_INT >= 34) d.mode?.supportedHdrTypes else null
+    val anyModeHdr10 = if (Build.VERSION.SDK_INT >= 34) {
+        d.supportedModes.any { it.supportedHdrTypes.contains(hdr10) }
+    } else {
+        false
+    }
+    val supported = (modeTypes?.contains(hdr10) == true) ||
+        (capTypes?.contains(hdr10) == true) ||
+        anyModeHdr10
+    Log.i(
+        "W10M.hdr",
+        "supportsHdr10=$supported src=${if (display != null) "activity" else "dm"} isHdr=${d.isHdr} modeTypes=${modeTypes?.contentToString()} capTypes=${capTypes?.contentToString()} anyModeHdr10=$anyModeHdr10",
+    )
+    return supported
+}
 
 /** Shows the kernel's screen and gives it the touches. */
 class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
@@ -28,6 +57,8 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     /** The surface as `Native` knows it, 0 without one. Owned by `handler` thread for EGL thread affinity. */
     private var window = 0L
     @Volatile private var frame: Frame? = null
+    @Volatile private var hdrRequested = false
+    @Volatile private var currentSurface: Surface? = null
     @Volatile private var targetWidth = Session.WIDTH
     @Volatile private var targetHeight = Session.HEIGHT
     @Volatile private var pendingWidth = Session.WIDTH
@@ -42,6 +73,20 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
         holder.setFormat(PixelFormat.RGBX_8888)
         holder.addCallback(this)
         isFocusable = true
+    }
+
+    /** Switches between opt-in 10-bit BT.2020 PQ HDR output and 8-bit SDR output. */
+    fun setHdr(enabled: Boolean) {
+        if (hdrRequested == enabled) return
+        hdrRequested = enabled
+        holder.setFormat(if (enabled) PixelFormat.RGBA_1010102 else PixelFormat.RGBX_8888)
+        val surface = currentSurface ?: return
+        if (!surface.isValid) return
+        handler.post {
+            if (window != 0L) Native.close(window)
+            window = Native.open(surface, enabled)
+            frame?.let(::show)
+        }
     }
 
     /** Updates the backing surface and aspect ratio for the active Windows resolution. */
@@ -83,27 +128,31 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
         val f = frame ?: return
         if (window == 0L) return
         val began = System.nanoTime()
-        val copying = Native.draw(window, f.memory, f.stride, f.width, f.height, part.left, part.top, part.right, part.bottom)
+        val copying = Native.draw(window, f.memory, f.stride, f.width, f.height, part.left, part.top, part.right, part.bottom, f.format)
         if (copying >= 0) stats.add(copying, System.nanoTime() - began)
     }
 
     override fun surfaceCreated(h: SurfaceHolder) {
         val surface = h.surface
+        currentSurface = surface
+        val hdr = hdrRequested
         val done = CountDownLatch(1)
         handler.post {
             if (window != 0L) Native.close(window)
-            window = Native.open(surface)
+            window = Native.open(surface, hdr)
             done.countDown()
         }
         done.await(2, TimeUnit.SECONDS)
     }
 
     override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
+        currentSurface = h.surface
         onSeen(true)
         frame?.let(::show)
     }
 
     override fun surfaceDestroyed(h: SurfaceHolder) {
+        currentSurface = null
         val done = CountDownLatch(1)
         handler.post {
             if (window != 0L) Native.close(window)
@@ -146,13 +195,13 @@ internal object Native {
         System.loadLibrary("w10mscreen")
     }
 
-    /** 0 if the surface is gone. */
-    @JvmStatic external fun open(surface: Surface): Long
+    /** 0 if the surface is gone. Falls back to 8-bit SDR if [hdr] is unavailable. */
+    @JvmStatic external fun open(surface: Surface, hdr: Boolean): Long
 
     @JvmStatic external fun close(window: Long)
 
     /** Shows a part of the picture. Gives the microseconds that uploading/copying took, or less than 0 if the window is not there. */
-    @JvmStatic external fun draw(window: Long, picture: ByteBuffer, stride: Int, width: Int, height: Int, left: Int, top: Int, right: Int, bottom: Int): Int
+    @JvmStatic external fun draw(window: Long, picture: ByteBuffer, stride: Int, width: Int, height: Int, left: Int, top: Int, right: Int, bottom: Int, format: Int): Int
 }
 
 /** What drawing costs, in the log every two seconds: `adb shell setprop log.tag.W10M.frames DEBUG`. */

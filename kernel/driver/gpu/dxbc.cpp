@@ -521,7 +521,7 @@ private:
     void store(const Operand& o, u32 v, T t, bool saturate = false) {
         if (o.type == NUL) return;
         int n = count(o.mask);
-        if (saturate) v = m_.glsl(NClamp, type(F, n), {v, fs(0, n), fs(1, n)});
+        if (saturate && key_.sdr_to_pq != 2) v = m_.glsl(NClamp, type(F, n), {v, fs(0, n), fs(1, n)});
         if (o.type == OUTPUT_DEPTH || o.type == OUTPUT_DEPTH_GREATER_EQUAL || o.type == OUTPUT_DEPTH_LESS_EQUAL) {
             m_.put(OpStore, {depth_, as(v, t, F, 1)});
             return;
@@ -612,6 +612,7 @@ private:
     }
 
     bool alpha_red(u32 i) const { return stage_ == Stage::Pixel && i < 8 && key_.alpha_red >> i & 1; }
+    bool sdr_to_pq(u32 i) const { return stage_ == Stage::Pixel && i == 0 && key_.sdr_to_pq != 0; }
     Reg& output(u32 i) {
         Reg& r = out_[i];
         if (r.var || r.link) return r;
@@ -632,7 +633,7 @@ private:
             info_.outputs |= 1u << (i & 31);
         }
         if (stage_ == Stage::Hull) return r;
-        bool direct = r.system.empty() && t == F && !index_out_ && key_.so.empty() && !alpha_red(i);
+        bool direct = r.system.empty() && t == F && !index_out_ && key_.so.empty() && !alpha_red(i) && !sdr_to_pq(i);
         if (direct) {
             r.var = r.link;
             r.storage = Output;
@@ -770,6 +771,38 @@ private:
                 return value = m_.op(OpLoad, m_.f32(4), {from});
             };
             if (r.link && alpha_red(i)) m_.put(OpStore, {r.link, m_.op(OpVectorShuffle, m_.f32(4), {whole(), value, 3, 3, 3, 3})});
+            else if (r.link && sdr_to_pq(i)) {
+                // key_.sdr_to_pq == 2: dwmcore converts HDR10 ST.2084 PQ -> linear scRGB (1.0 = 80 nits).
+                // Map into unclamped sRGB (1.0 = 203 nits) so SDR UI blends natively in sRGB space inside FP16!
+                u32 v = whole();
+                u32 ft = m_.f32(), v3 = m_.f32(3), bt = m_.bool_(), b3 = m_.bool_(3);
+                auto f3 = [&](float x) { return m_.splat(m_.cf(x), v3, 3); };
+                auto pow3_safe = [&](u32 x, float e) {
+                    u32 safe = m_.glsl(NMax, v3, {x, f3(1e-12f)});
+                    u32 lg = m_.glsl(Log2, v3, {safe});
+                    u32 res = m_.glsl(Exp2, v3, {m_.op(OpFMul, v3, {lg, f3(e)})});
+                    u32 zero = m_.op(OpFOrdGreaterThanEqual, b3, {f3(0.0f), x});
+                    return m_.op(OpSelect, v3, {zero, f3(0.0f), res});
+                };
+                u32 a = m_.glsl(NClamp, ft, {m_.op(OpCompositeExtract, ft, {v, 3}), m_.cf(0.0f), m_.cf(1.0f)});
+                u32 has_a = m_.op(OpFOrdGreaterThan, bt, {a, m_.cf(0.0001f)});
+                u32 inv_a = m_.op(OpSelect, ft, {has_a, m_.op(OpFDiv, ft, {m_.cf(1.0f), m_.op(OpSelect, ft, {has_a, a, m_.cf(1.0f)})}), m_.cf(0.0f)});
+                u32 rgb = m_.op(OpVectorShuffle, v3, {v, v, 0, 1, 2});
+                u32 lin = m_.glsl(NMax, v3, {m_.op(OpVectorTimesScalar, v3, {rgb, inv_a}), f3(0.0f)});
+                u32 l = m_.op(OpVectorTimesScalar, v3, {lin, m_.cf(80.0f / 203.0f)});
+                u32 lo = m_.op(OpFMul, v3, {l, f3(12.92f)});
+                u32 hi = m_.op(OpFSub, v3, {m_.op(OpFMul, v3, {f3(1.055f), pow3_safe(l, 1.0f / 2.4f)}), f3(0.055f)});
+                u32 is_lo = m_.op(OpFOrdGreaterThanEqual, b3, {f3(0.0031308f), l});
+                u32 s = m_.op(OpSelect, v3, {is_lo, lo, hi});
+                u32 out_rgb = m_.op(OpVectorTimesScalar, v3, {s, a});
+                u32 out_v = m_.op(OpCompositeConstruct, m_.f32(4), {
+                    m_.op(OpCompositeExtract, ft, {out_rgb, 0}),
+                    m_.op(OpCompositeExtract, ft, {out_rgb, 1}),
+                    m_.op(OpCompositeExtract, ft, {out_rgb, 2}),
+                    a,
+                });
+                m_.put(OpStore, {r.link, out_v});
+            }
             else if (r.link && (r.link != r.var || out_array_)) m_.put(OpStore, {r.link, as(whole(), F, T(r.link_type), 4)});
             for (auto& s : r.system) {
                 switch (s.name) {

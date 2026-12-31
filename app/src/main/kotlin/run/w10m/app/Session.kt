@@ -42,6 +42,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
     val windows = Windows(context)
     /** Highest refresh rate reported by the active Android display, updated by MainActivity. */
     @Volatile var displayMaxRefreshRate: Int = 60
+    /** Latched HDR state for the currently running kernel session so Android surface and POCKETNT_HDR stay matched. */
+    @Volatile var hdrActive: Boolean = false
     /** Resolution locked in for the current (or last started) Windows session. */
     @Volatile var sessionWidth: Int = WIDTH
         private set
@@ -420,8 +422,10 @@ class Session private constructor(private val context: Context) : Link.Listener 
         belowBars = windows.nativeResolution && !windows.extendIntoCutout
         become(State.Starting)
         val socket = "w10m.${android.os.Process.myPid()}.${System.nanoTime()}"
+        val useHdr = windows.hdr && supportsHdr10(context, null)
+        hdrActive = useHdr
         val p = try {
-            windows.startKernel(socket, w, h, targetRefreshRate())
+            windows.startKernel(socket, w, h, targetRefreshRate(), useHdr)
         } catch (e: java.io.IOException) {
             return fail("$e")
         }
