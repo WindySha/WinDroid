@@ -361,8 +361,13 @@
     <string name="settings_display">显示</string>
     <string name="display_resolution_default">下次启动：%1$d × %2$d（16:9）</string>
     <string name="display_resolution_native">下次启动：%1$d × %2$d（原生分辨率）</string>
-    <string name="native_resolution">使用设备原生分辨率</string>
-    <string name="native_resolution_about">在下次启动 Windows 时使用 Android 系统栏之间的安全区域。原生比例为实验功能，可能导致来宾系统界面布局异常。关闭可恢复 1440×2560。</string>
+    <string name="guest_resolution_change">更改 Windows 渲染分辨率</string>
+    <string name="guest_resolution_help">较低的实验性 16:9 模式可减少 Windows 绘制的像素数，Android 会按比例适配而不裁剪。平衡和轻量模式下自动刷新率最高为 60 Hz，手动设置优先。重新启动 Windows 后生效；画面可能不够清晰，部分来宾应用可能无法正常运行。如有需要，请恢复经典 1440 × 2560 模式。原生安全区域模式保持现有行为。</string>
+    <string name="guest_resolution_native_option">原生安全区域</string>
+    <string name="guest_resolution_classic_option">经典 · 1440 × 2560</string>
+    <string name="guest_resolution_balanced_option">均衡 · 1080 × 1920（实验性）</string>
+    <string name="guest_resolution_light_option">轻量 · 720 × 1280（实验性）</string>
+    <string name="display_resolution_performance">下次启动：%1$d × %2$d（实验性 16:9）</string>
     <string name="guest_vibration">允许 Windows 振动</string>
     <string name="guest_vibration_about">仅在 Android 触摸振动也启用时转发 Windows 的真实马达请求。普通点击不会额外振动。</string>
     <string name="display_restart_message">新分辨率将在下次启动 Windows 时生效。</string>
