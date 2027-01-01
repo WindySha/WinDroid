@@ -63,7 +63,7 @@ void start(void) {
     if (g_ril == (HANDLE)-1) say("open: error %d\n", GetLastError()), ExitProcess(1);
     say("no card: %d\n", ask(13, 0, 0));
     // Lines that are broken, or of more cards than Windows can have, count for nothing.
-    line("C 3 1 0 3 4 00101 41 1 0 3 4 00101 41 1 0 3 4 00101 41\nC 1 1 0\nC 2 1 0 3 4 00101 54657374 1 1 9 3 310260 c389\n");
+    line("P 3 1 0 3 4 00101 41 1 0 3 4 00101 41 1 0 3 4 00101 41\nP 1 1 0\nP 2 1 0 3 4 00101 54657374 1 1 9 3 310260 c389\n");
     for (int i = 0; i < 250 && ask(13, 1, 0) != 1; ++i) Sleep(20);
     u32 r = ask(13, 0, 0);
     say("two cards: %d, application %x of type %d, number given: %d\n", r, g_in[kData + 9], g_in[kData + 10], g_in[kData + 1] & 1);
@@ -73,14 +73,14 @@ void start(void) {
     say("the lock of a card: %d, state %d\n", r, g_in[kData + 4]);
 
     // 5G stands as LTE, so that only the signal is another one.
-    line("C 2 1 0 5 0 00101 54657374 1 1 5 3 310260 c389\n"), told(1);
-    line("C 2 0 0 0 0 - - 1 1 5 3 310260 c389\n"), told(2);
-    line("C 0\n"), told(3);
+    line("P 2 1 0 5 0 00101 54657374 1 1 5 3 310260 c389\n"), told(1);
+    line("P 2 0 0 0 0 - - 1 1 5 3 310260 c389\n"), told(2);
+    line("P 0\n"), told(3);
 
     // No such slot, no such card
     say("other slots: %d %d %d %d %d\n", ask(13, 2, 0), ask(44, 2, 0), ask(44, ~0u, 0), ask(45, ~0u, 0), ask(13, ~0u, 0));
     say("other cards: %d %d %d\n", ask(21, 0xFF, 1), ask(21, 0x102, 1), ask(21, ~0u, 1));
-    line("C 1 1 0 3 4 00101 54657374\n"), told(3);
+    line("P 1 1 0 3 4 00101 54657374\n"), told(3);
     say("the card's numbers: %d %d\n", ask(19, 0x100, 0), ask(27, 0x100, 0));
     say("a call: %d, a message: %d\n", ask(49, 0, 0), ask(79, 0, 0));
     u32 done, half[2] = {3, 44};

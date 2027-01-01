@@ -81,7 +81,7 @@ class Cellular(private val context: Context, private val main: Handler, private 
 
     private fun say() = attempt {
         val there = cards.filterNotNull()
-        val line = "C ${there.size}" + there.joinToString("") { " ${it.state()}" }
+        val line = "P ${there.size}" + there.joinToString("") { " ${it.state()}" }
         if (line != said) tell(line)
         said = line
     }
