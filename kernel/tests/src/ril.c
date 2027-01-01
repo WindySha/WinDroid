@@ -81,6 +81,14 @@ void start(void) {
     say("other slots: %d %d %d %d %d\n", ask(13, 2, 0), ask(44, 2, 0), ask(44, ~0u, 0), ask(45, ~0u, 0), ask(13, ~0u, 0));
     say("other cards: %d %d %d\n", ask(21, 0xFF, 1), ask(21, 0x102, 1), ask(21, ~0u, 1));
     line("P 1 1 0 3 4 00101 54657374\n"), told(3);
+    // The cameras come by a line, too, and the cards must not take it for theirs.
+    line("C 2; 0 90 640x480; 1 270 1280x720 640x480\nP 1 1 0 2 4 00101 54657374\n"), told(1);
+    HANDLE cameras = CreateFileW(L"\\\\.\\PntCamera", 0xC0000000, 3, 0, 3, 0, 0);
+    for (u32 i = 0, d[27], got; i < 2; ++i) {
+        memset(d, 0, sizeof d);
+        const int known = DeviceIoControl(cameras, 0x222200, &i, 4, d, sizeof d, &got, 0);
+        say("camera %d: %d, front %d, turned by %d, %d sizes\n", i, known, d[0], d[1], d[2]);
+    }
     say("the card's numbers: %d %d\n", ask(19, 0x100, 0), ask(27, 0x100, 0));
     say("a call: %d, a message: %d\n", ask(49, 0, 0), ask(79, 0, 0));
     u32 done, half[2] = {3, 44};

@@ -1,5 +1,5 @@
 // The modem as Windows' CellularAPI.dll sees it (\Device\PntRil): the SIM cards, the registration and the signal as the app
-// tells them (phone.hpp, line C), or an empty slot. It makes no calls and sends no messages; such requests fail.
+// tells them (phone.hpp, line P), or an empty slot. It makes no calls and sends no messages; such requests fail.
 #pragma once
 #include <memory>
 #include <string>
