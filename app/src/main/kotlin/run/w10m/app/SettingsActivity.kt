@@ -304,7 +304,7 @@ class SettingsActivity : Activity() {
         addView(look.icon(R.drawable.ic_settings, look.colors.accent), LinearLayout.LayoutParams(epx(24), epx(24)).apply { marginStart = epx(12) })
         addView(look.text(face = Look.Face.SEMIBOLD).apply {
             setText(what.title)
-            isAccessibilityHeading = true
+            asHeading()
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = epx(11) })
     }
 
@@ -862,7 +862,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun supportedRefreshRates(): List<Int> {
-        val d = display ?: return listOf(60)
+        val d = Bars.display(this) ?: return listOf(60)
         val cur = d.mode ?: return listOf(60)
         val sameSize = d.supportedModes.filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }.ifEmpty { listOf(cur) }
         return sameSize.map { kotlin.math.round(it.refreshRate).toInt().coerceIn(30, 240) }.distinct().sorted()

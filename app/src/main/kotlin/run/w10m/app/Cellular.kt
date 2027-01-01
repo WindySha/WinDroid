@@ -1,5 +1,6 @@
 package run.w10m.app
 
+import android.annotation.TargetApi
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
@@ -18,7 +19,10 @@ import android.util.Log
  * without the empty ones.
  *
  * All of this Android tells every app, without a permission. Calls, messages, numbers and data stay with Android.
+ *
+ * Android 12 and later: the classes that it listens with are not there before, and there is no phone with a card here to try another way.
  */
+@TargetApi(31)
 class Cellular(private val context: Context, private val main: Handler, private val tell: (String) -> Unit) {
     private val phones = context.getSystemService(TelephonyManager::class.java)
     private val subscriptions = context.getSystemService(SubscriptionManager::class.java)

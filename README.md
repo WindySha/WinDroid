@@ -99,7 +99,7 @@ Windows 10 Mobile and Android phones share the arm64 architecture, so only the k
 
 | | |
 | --- | --- |
-| **Phone** | arm64, Android 12 or later |
+| **Phone** | arm64, Android 12 or later. The app is also made for Android 8.1 to 11, but has [not been run there yet](KNOWN-ISSUES.md#phones) |
 | **Memory pages** | 4 KB. Phones with pages of 16 KB cannot run Windows; the app says so when it starts |
 | **Free storage** | about 4–5 GB: Windows takes ~2.6 GB unpacked, plus ~0.65 GB for `windows.w10p` while downloading and unpacking |
 | **A setting of Android** | *Disable child process restrictions* in the developer options. The app leads there, and can do without it, with fewer apps open |

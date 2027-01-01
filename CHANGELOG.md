@@ -9,6 +9,8 @@ Versions before 0.7.3 were never published; they are listed so that the numbers 
   refused; a game that asks the Store runs as a trial.
 - **Apps can ask for an id of the phone**: it is a random one for each installation, not Android's.
 - Installing says what to do when Windows has as many apps from outside the Store as it allows (20), and its copies of the packages are deleted.
+- **Android 8.1 to 11**: the app no longer asks for Android 12. It has not been run on these versions yet. They have the software adapter only, and
+  a released APK needs Android 9 because of its signature.
 
 ## 0.8.1
 

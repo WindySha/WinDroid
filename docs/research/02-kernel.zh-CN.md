@@ -200,7 +200,7 @@ RTL_USER_PROCESS_PARAMETERS 到 0x3F0 为止（总长 0x410，26100 为 0x448）
 | 服务 | 以前 | 现在 |
 |---|---|---|
 | `NtNotifyChangeKey`、`NtNotifyChangeMultipleKeys` | 回答“等待中”，永远不通知 | 见下一节 |
-| `NtFlushProcessWriteBuffers` | 只有调用线程自己过了内存屏障 | `membarrier`，进程的所有线程都过。.NET 的垃圾回收依赖它。没有见过它出错，也没能写出能看出差别的测试：进入内核的时间比写缓冲排空长得多 |
+| `NtFlushProcessWriteBuffers` | 只有调用线程自己过了内存屏障 | `membarrier`，进程的所有线程都过。.NET 的垃圾回收依赖它。没有见过它出错，也没能写出能看出差别的测试：进入内核的时间比写缓冲排空长得多。Android 8、9 不许应用调用它，Linux 4.14 之前也没有它：这时用信号打断每个正在运行程序的线程，让它在信号处理函数里过屏障（`barrier_in_all`） |
 | `NtSetDefaultLocale`、`NtSetDefaultUILanguage` | 忘掉 | 写进注册表，查询从那里读（nt/locale.cpp）；0 使“待定”的显示语言生效。镜像里只有英语的界面资源，其它 15 种语言只有输入法文件 |
 | WNF 状态 | 重启后全部为空；名字从 1 重新编号，经纪服务保存的名字可能再发给别人 | 名字里第 10 位表示内容要保留（镜像自带 80 个），生存期 1 的名字本身也保留；都在 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Notifications`，键 `Data` 里是 {序号, 内容} |
 | `FSCTL_REQUEST_OPLOCK`（0x90240） | 拒绝 | 见“机会锁” |
@@ -819,6 +819,7 @@ App 用五种行告诉内核，经过与触摸相同的通道（08-input.md）�
 - 信号格要靠 `WwanSvc`：问 44 和 45 的是它（没有它，总是“无 SIM 卡”）【测】。映像里它是禁用的，`registry.cpp` 让它启动，在它之前只等 `RpcSs` 和 `wcmsvc`；用微软原来的列表就没有信号格【测】。没有移动网卡：移动数据走 Android，Windows 看到的是以太网。这类网卡的驱动 `\Device\WwanProt` 只会回答“一张也没有”：没有这个设备时，服务第二次尝试后以 4206 结束，信号格就只靠一个已停止的服务的线程【测】。
 - 有了 `WwanSvc`，没插卡的手机每次启动，`PhoneShellUI.dll` 都会弹出一个盖住一切的对话框：“SIM error. The SIM card is missing or invalid”【测】。微软为它准备了策略：`PolicyManager\current\device\Experience` 里的 `AllowSIMErrorDialogPromptWhenNoSIM`，`registry.cpp` 把它设为 0，对话框就不再出现【测】。这个策略只管“没有卡”；卡有故障时照样提示【读自 `_GetDialogTypeFromSimState`】。
 - 在虚拟机里用手写的行看到过：0 到 5 格，无服务，漫游，无卡，两张卡，以及 Windows 运行时它们之间的每种变化。App 这一边用真卡的情况没有测过。
+- Android 12 之前，Windows 得不到卡的信息：`Cellular.kt` 用来监听的那些类，旧版 Android 里没有。状态栏显示“无 SIM 卡”。
 - Windows 只问一次有几个卡槽。后来才插的第二张卡，要到 Windows 下次启动才显示。
 - 等着输 PIN 的卡算作没有。只有 5G 时，Windows 不认识这个制式。不给制式时，不管信号多强它都只显示一格【测】，所以这时告诉它是 LTE。
 

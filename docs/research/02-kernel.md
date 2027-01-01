@@ -263,7 +263,7 @@ Corrected:
 | Service | Before | Now |
 |---|---|---|
 | `NtNotifyChangeKey`, `NtNotifyChangeMultipleKeys` | Answered "pending" and never notified | See the next section |
-| `NtFlushProcessWriteBuffers` | Only the calling thread itself went through a memory barrier | `membarrier`, all threads of the process go through one. The garbage collector of .NET depends on it. It was never seen to go wrong, and no test could be written that shows a difference: entering the kernel takes much longer than draining the write buffer |
+| `NtFlushProcessWriteBuffers` | Only the calling thread itself went through a memory barrier | `membarrier`, all threads of the process go through one. The garbage collector of .NET depends on it. It was never seen to go wrong, and no test could be written that shows a difference: entering the kernel takes much longer than draining the write buffer. Android 8 and 9 do not let an app call it, and Linux before 4.14 does not have it: there every thread that runs its program is interrupted by a signal and passes the barrier in the handler (`barrier_in_all`) |
 | `NtSetDefaultLocale`, `NtSetDefaultUILanguage` | Forgotten | Written to the registry, and queries read from there (nt/locale.cpp); 0 makes the "pending" display language take effect. The image has interface resources only for English; the other 15 languages have only input method files |
 | WNF states | All empty after a restart; names were numbered from 1 again, so a name kept by a broker service could be given out to somebody else | Bit 10 in the name says that the content is to be kept (80 come with the image), and for names of lifetime 1 the name itself is kept as well; all are in `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Notifications`, with {sequence number, content} in the key `Data` |
 | `FSCTL_REQUEST_OPLOCK` (0x90240) | Refused | See "Oplocks" |
@@ -1240,6 +1240,7 @@ radio, and the operator's name and number. Windows gets these, and is told of ch
   in `_GetDialogTypeFromSimState`].
 - Seen in the virtual machine with lines typed in: 0 to 5 bars, no service, roaming, no card, two cards, and each change between them while
   Windows runs. The app's side with a real card is not measured.
+- Before Android 12 Windows hears of no card: the classes of Android that `Cellular.kt` listens with are not there. The bar says "No SIM" then.
 - Windows asks once how many slots there are. A second card that comes later shows after the next start of Windows.
 - A card that waits for its PIN counts as none. 5G alone is a radio that Windows does not know. Without one it shows a single bar whatever the
   signal is [measured], so it is told LTE then.

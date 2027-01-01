@@ -58,6 +58,8 @@ Android takes an update only if it is signed with the key of the version before,
   script says where it looks for them.
 - `scripts/signing-lineage.bin` is Android's proof of rotation from the key used until 0.7.2 to the present one. It lets old
   installations take new versions, and contains certificates only, no private key.
+- Releases have signature scheme 3 only, because the proof needs it. Android 9 is the first that knows it: Android 8.1 takes a build with Gradle's
+  debug key, but no release. Scheme 2 beside it would need the key used until 0.7.2 for every release.
 - If you publish a changed version, use another application id, name and icon.
 
 ## GitHub Actions

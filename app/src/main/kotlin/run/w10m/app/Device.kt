@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Handler
 import java.util.TimeZone
 
@@ -18,12 +19,12 @@ import java.util.TimeZone
  * Android lets this app into no network (data saver, a firewall, a VPN that must be on); validated is 1
  * if the internet is behind it, by Android's word or by [Internet]'s; interface is its name or -. The kernel reads the
  * addresses itself; change is another number whenever they may be others.
- * `C cards ...`: the SIM cards, see [Cellular].
+ * `C cards ...`: the SIM cards, see [Cellular]; none before Android 12.
  * `Z zone`: the time zone, as Europe/Berlin. The same line again after the clock was set.
  */
 class Device(private val context: Context, private val main: Handler, private val tell: (String) -> Unit) {
     private val network = context.getSystemService(ConnectivityManager::class.java)
-    private val cellular = Cellular(context, main, tell)
+    private val cellular = if (Build.VERSION.SDK_INT >= 31) Cellular(context, main, tell) else null
     private var battery = ""
 
     private val broadcasts = object : BroadcastReceiver() {
@@ -60,13 +61,13 @@ class Device(private val context: Context, private val main: Handler, private va
         listening = true
         if (network.activeNetwork == null) sayNetwork()
         network.registerDefaultNetworkCallback(networks, main)
-        cellular.start()
+        cellular?.start()
     }
 
     fun stop() {
         context.unregisterReceiver(broadcasts)
         network.unregisterNetworkCallback(networks)
-        cellular.stop()
+        cellular?.stop()
         listening = false
         internet.doubt(null)
     }
@@ -74,7 +75,7 @@ class Device(private val context: Context, private val main: Handler, private va
     /** Whether the screen of Windows is to be seen. */
     fun seen(yes: Boolean) {
         internet.seen(yes)
-        if (yes) cellular.look()
+        if (yes) cellular?.look()
     }
 
     private fun battery(intent: Intent) {

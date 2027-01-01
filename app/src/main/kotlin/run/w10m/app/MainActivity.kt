@@ -23,8 +23,6 @@ import android.view.Surface
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -75,8 +73,8 @@ class MainActivity : Activity() {
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(viewport, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            setOnApplyWindowInsetsListener { _, insets ->
-                bars = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
+            setOnApplyWindowInsetsListener { v, insets ->
+                bars = Bars.top(v, insets)
                 placeMenu()
                 insets
             }
@@ -85,7 +83,6 @@ class MainActivity : Activity() {
         screen.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> root.post(::placeMenu) }
         setContentView(root)
         pages()
-        window.insetsController?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
         session.page = this
         screen.onSeen = { yes ->
@@ -166,7 +163,7 @@ class MainActivity : Activity() {
         root.addView(menu, FrameLayout.LayoutParams(look.epx(48), look.epx(48), Gravity.TOP or Gravity.END))
         root.addView(gear, FrameLayout.LayoutParams(0, 0))
         root.requestApplyInsets()
-        Look.bars(this)
+        Bars.under(window)
         updateFpsHud()
     }
 
@@ -361,7 +358,7 @@ class MainActivity : Activity() {
      * A question or Android's own bar over Windows does not end that: Windows goes on behind it, and the rate would change to and fro.
      */
     private fun applyDisplayRefreshRate() {
-        val d = display
+        val d = Bars.display(this)
         val current = d?.mode
         val modes = if (current == null) emptyList() else d.supportedModes.filter {
             it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
@@ -383,8 +380,9 @@ class MainActivity : Activity() {
         if (surfaceReady && surface.isValid) {
             try {
                 // This is interactive content. Zero clears the previous request on a live surface.
-                surface.setFrameRate(hz.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                if (Build.VERSION.SDK_INT >= 31) surface.setFrameRate(hz.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
                     Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+                else if (Build.VERSION.SDK_INT >= 30) surface.setFrameRate(hz.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
             } catch (_: IllegalStateException) {
                 // A replacement surface gets the current request in surfaceChanged.
             }
@@ -540,9 +538,9 @@ class MainActivity : Activity() {
         if (boot) root.postDelayed(late, 3000)
         panel.visibility = if (fullscreen) View.GONE else View.VISIBLE
         if (!fullscreen) panel.show(s)
-        Look.dress(this, light = look.colors.light && !fullscreen)
+        Bars.dress(window, light = look.colors.light && !fullscreen)
         if (fullscreen || s == Session.State.Starting) screen.setResolution(session.sessionWidth, session.sessionHeight)
-        window.insetsController?.apply { if (fullscreen) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars()) }
+        Bars.hide(window, fullscreen)
         placeMenu()
         applyDisplayRefreshRate()
         updateFpsHud()
