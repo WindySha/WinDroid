@@ -2,15 +2,19 @@
 
 Versions before 0.7.3 were never published; they are listed so that the numbers make sense.
 
-## Not released yet
+## 0.8.2
 
 - **Apps and games for Windows Phone 7 and 8 (`.xap`) can be installed**: those with a program of their own, such as Angry Birds, and those made with
   Silverlight or XNA. "Unexpected token" on the page is gone, for other packages too. Files straight from the Store carry its copy protection and are
   refused; a game that asks the Store runs as a trial.
+- **WinDroid runs on Android 9, 10 and 11**: tried in virtual machines, not on a phone yet. Windows is drawn without the phone's GPU there, and its
+  status bar does not show the signal of your SIM cards. On Android 8.1 an APK that you build yourself works; this one cannot be installed there.
+- **Windows' status bar shows the signal of your SIM cards**: bars, roaming and no service, for two cards at most. Calls and messages stay with Android.
+- **A switch for vibrations from Windows**: with it off, no program in Windows makes the phone vibrate (Settings of WinDroid).
 - **Apps can ask for an id of the phone**: it is a random one for each installation, not Android's.
 - Installing says what to do when Windows has as many apps from outside the Store as it allows (20), and its copies of the packages are deleted.
-- **Android 8.1 to 11**: the app no longer asks for Android 12. It has not been run on these versions yet. They have the software adapter only, and
-  a released APK needs Android 9 because of its signature.
+- The picture no longer stays black with graphics drivers that draw nothing without a buffer of corners (SwiftShader 4.1).
+- The questions that WinDroid asks for a name or an address move above Android's keyboard.
 
 ## 0.8.1
 

@@ -1,6 +1,6 @@
 # Known issues
 
-State of 0.8.1. "Tested" means virtual machines with Android 12 and 16 unless a phone is named.
+State of 0.8.2. "Tested" means virtual machines with Android 12 and 16 unless another version or a phone is named.
 
 ## Will not work
 
@@ -8,7 +8,7 @@ State of 0.8.1. "Tested" means virtual machines with Android 12 and 16 unless a 
   all 28 preinstalled Store apps open locally, and Word, Excel, and PowerPoint create and edit local documents offline as of 0.7.6,
   while OneNote and features requiring retired online endpoints still ask for sign-in and will not connect).
 - **Phones with memory pages of 16 KB.** Windows' programs are made for pages of 4 KB.
-- **Telephony, SMS, Bluetooth, NFC**: not goals. The status bar shows the signal of the phone's SIM cards, two at most; calls and messages in Windows
+- **Telephony, SMS, Bluetooth, NFC**: not goals. On Android 12 and later the status bar shows the signal of the phone's SIM cards, two at most; calls and messages in Windows
   fail, and mobile data shows as Ethernet. Make calls, emergency calls too, with Android.
 
 ## Phones
@@ -17,9 +17,10 @@ State of 0.8.1. "Tested" means virtual machines with Android 12 and 16 unless a 
   0.7 and was repaired in 0.7.1, which has not been confirmed on that phone yet.
 - **Android ends an app's child processes beyond 32**, and Windows with them. Turn on *Disable child process restrictions* in the
   developer options; the app leads there. Without it WinDroid keeps its processes few, and closes apps in the background sooner.
-- **Android 8.1 to 11** are supported by the code, but nobody has run WinDroid there yet. Known from reading: only the software adapter, as on
-  Android 12; released APKs cannot be installed on 8.1, because their signature needs Android 9. Phones of that time have an older Linux, which a
-  virtual machine does not show.
+- **Android 8.1 to 11** have been run in virtual machines only, never on a phone: setting up, Start, apps, keyboard, web pages, the app's own pages.
+  Their Linux was a new one (6.12); phones of that time have 4.4 to 5.4, and a fault that comes from there would not have been seen. SELinux was off in
+  those machines. Sound ran on 10 and 11 only, because the virtual machines with 8.1 and 9 have none. There is only the software adapter, as on Android 12.
+- **Android 8.1 cannot install a released APK**, because its signature needs Android 9. A build of your own works. Android 8.0 is not supported.
 - Android 12, and some phones with 13, have no switch for that; it takes a command over adb, which the app shows.
 - Windows fills the screen in the phone's own resolution, although it only has pictures for 1440x2560: some of its pages may look odd. Without *Use
   native device resolution* (Settings → System) the picture is 1440x2560, scaled to the screen, with black borders.

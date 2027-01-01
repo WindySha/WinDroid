@@ -200,7 +200,7 @@ RTL_USER_PROCESS_PARAMETERS 到 0x3F0 为止（总长 0x410，26100 为 0x448）
 | 服务 | 以前 | 现在 |
 |---|---|---|
 | `NtNotifyChangeKey`、`NtNotifyChangeMultipleKeys` | 回答“等待中”，永远不通知 | 见下一节 |
-| `NtFlushProcessWriteBuffers` | 只有调用线程自己过了内存屏障 | `membarrier`，进程的所有线程都过。.NET 的垃圾回收依赖它。没有见过它出错，也没能写出能看出差别的测试：进入内核的时间比写缓冲排空长得多。Android 8、9 不许应用调用它，Linux 4.14 之前也没有它：这时用信号打断每个正在运行程序的线程，让它在信号处理函数里过屏障（`barrier_in_all`） |
+| `NtFlushProcessWriteBuffers` | 只有调用线程自己过了内存屏障 | `membarrier`，进程的所有线程都过。.NET 的垃圾回收依赖它。Android 8、9 不许应用调用它，Linux 4.14 之前也没有它：这时用信号打断每个正在运行程序的线程，让它在信号处理函数里过屏障（`barrier_in_all`）。测试 `barrier`（一把锁，其中一个线程拿锁时自己不过屏障）：3,000,000 轮里，用信号时一次也没有出错，不调用时出错 57 到 111 次【实测，Android 9】 |
 | `NtSetDefaultLocale`、`NtSetDefaultUILanguage` | 忘掉 | 写进注册表，查询从那里读（nt/locale.cpp）；0 使“待定”的显示语言生效。镜像里只有英语的界面资源，其它 15 种语言只有输入法文件 |
 | WNF 状态 | 重启后全部为空；名字从 1 重新编号，经纪服务保存的名字可能再发给别人 | 名字里第 10 位表示内容要保留（镜像自带 80 个），生存期 1 的名字本身也保留；都在 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Notifications`，键 `Data` 里是 {序号, 内容} |
 | `FSCTL_REQUEST_OPLOCK`（0x90240） | 拒绝 | 见“机会锁” |
