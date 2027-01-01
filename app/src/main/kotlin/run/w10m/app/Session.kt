@@ -42,35 +42,50 @@ class Session private constructor(private val context: Context) : Link.Listener 
     val windows = Windows(context)
     /** Highest refresh rate reported by the active Android display, updated by MainActivity. */
     @Volatile var displayMaxRefreshRate: Int = 60
-    /** Resolution locked in for the current (or last started) Windows session. */
+    /** Acknowledged guest dimensions; requested dimensions are kept separately until a new frame arrives. */
     @Volatile var sessionWidth: Int = WIDTH
         private set
     @Volatile var sessionHeight: Int = HEIGHT
         private set
-    /** Whether that session's Windows is as high as what is below Android's bar and the camera, and is shown there. */
-    var belowBars = false
-        private set
+    @Volatile private var requestedSize = WIDTH to HEIGHT
+    private var landscape = false
     fun targetRefreshRate(): Int = windows.effectiveRefreshRate(displayMaxRefreshRate)
 
     /** The screen of the Windows that is there, or of the next one: the app's own pages have its place and its units. */
     fun shape(): Shape {
         val there = state == State.Running || state == State.Starting || state == State.Closing
-        if (there) return Shape(sessionWidth, sessionHeight, belowBars)
+        if (there) return Shape(sessionWidth, sessionHeight, true)
         val (w, h) = targetResolution()
-        return Shape(w, h, windows.nativeResolution && !windows.extendIntoCutout)
+        return Shape(w, h, true)
     }
 
     /** The size of Windows' screen from the next start on. The display is asked each time: one that folds has two sizes. */
     fun targetResolution(): Pair<Int, Int> {
-        if (!windows.nativeResolution) return WIDTH to HEIGHT
-        val display = context.getSystemService(WindowManager::class.java).maximumWindowMetrics
-        return resolveResolution(
-            extendCutout = windows.extendIntoCutout,
-            physW = display.bounds.width(),
-            physH = display.bounds.height(),
-            topInset = display.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top,
-        )
+        val resolution = windows.guestResolutionMode.fixedResolution ?: run {
+            val display = context.getSystemService(WindowManager::class.java).maximumWindowMetrics
+            val i = display.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            DisplayGeometry.safePortrait(display.bounds.width(), display.bounds.height(), i.left, i.top, i.right, i.bottom)
+        }
+        return DisplayGeometry.orient(resolution.first, resolution.second, landscape)
     }
+
+    /** On Android's main thread. Send the session host an actual mode change, not a rotated bitmap. */
+    fun orientationChanged(wide: Boolean) {
+        landscape = wide
+        if (state != State.Starting && state != State.Running) return
+        val desired = DisplayGeometry.orient(requestedSize.first, requestedSize.second, wide)
+        if (desired == requestedSize) return
+        // A scheduled synthetic navigation swipe must never continue in the old coordinates.
+        if (wanted != null) {
+            link?.touch(SystemClock.uptimeMillis(), listOf("0 c 0 0"))
+            wanted = null
+        }
+        requestedSize = desired
+        if (visible) link?.size(desired.first, desired.second)
+    }
+
+    /** Until the guest acknowledges the requested resolution, no pointer coordinates use the old grid. */
+    fun touchReady() = frame?.let { it.width == requestedSize.first && it.height == requestedSize.second } == true
     var state: State = State.Off
         private set
     /** The page that has set what is called here. */
@@ -161,7 +176,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     /** Whether there is a view that shows the screen. Windows starts with the first one. */
     fun seen(yes: Boolean) {
-        if (yes) link?.size(sessionWidth, sessionHeight) else link?.size(0, 0)
+        if (yes) link?.size(requestedSize.first, requestedSize.second) else link?.size(0, 0)
         camera.seen(yes)
         microphone.seen(yes)
         wifi.seen(yes)
@@ -251,9 +266,10 @@ class Session private constructor(private val context: Context) : Link.Listener 
             try {
                 last?.join()
                 var pace = 0.0
-                windows.download({ round != mine }) { p ->
+                val archive = windows.download({ round != mine }) { p ->
                     if (p.bytesPerSec != null) pace = if (pace == 0.0) p.bytesPerSec.toDouble() else pace * 0.9 + p.bytesPerSec * 0.1
                     val now = when {
+                        p.savingArchive -> State.Unpacking(Windows.Work.DOWNLOAD, p.fraction, context.getString(R.string.saving_image_downloads))
                         p.host == null -> looking
                         // What follows takes some seconds and says nothing of itself.
                         p.totalBytes != null && p.doneBytes >= p.totalBytes -> State.Unpacking(Windows.Work.DOWNLOAD, 1f, context.getString(R.string.downloading_checking))
@@ -262,6 +278,12 @@ class Session private constructor(private val context: Context) : Link.Listener 
                     later { become(now) }
                 }
                 later {
+                    val message = when (archive) {
+                        Windows.ArchiveResult.SAVED -> R.string.image_downloads_saved
+                        Windows.ArchiveResult.NOT_ENOUGH_SPACE -> R.string.image_downloads_no_space
+                        Windows.ArchiveResult.FAILED -> R.string.image_downloads_failed
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                     awake.release()
                     start()
                 }
@@ -441,7 +463,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
         val (w, h) = targetResolution()
         sessionWidth = w
         sessionHeight = h
-        belowBars = windows.nativeResolution && !windows.extendIntoCutout
+        requestedSize = w to h
         become(State.Starting)
         val socket = "w10m.${android.os.Process.myPid()}.${System.nanoTime()}"
         val p = try {
@@ -632,7 +654,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
      * can do that, and it does it for a finger. Where Windows itself has hidden them there is nothing to follow.
      */
     fun putKeys(away: Boolean) {
-        if (state != State.Running || keys.place == null && !keys.away) return
+        if (state != State.Running || !touchReady() || keys.place == null && !keys.away) return
         val asked = wanted != null
         wanted = away
         if (!asked) follow(3)
@@ -650,12 +672,15 @@ class Session private constructor(private val context: Context) : Link.Listener 
             return
         }
         // Nobody looks at Windows now, and then it does not say what it draws.
-        link.size(sessionWidth, sessionHeight)
+        if (!touchReady()) { wanted = null; return }
+        link.size(requestedSize.first, requestedSize.second)
         val unit = shape().unit
         val x = (sessionWidth / 2 - 56 * unit).toInt() // between two keys
         val from = if (away) sessionHeight - 24 * unit else sessionHeight - 1f
         if (away) keys.swiped()
+        val mode = requestedSize
         for (i in 0..STEPS + 1) main.postDelayed({
+            if (wanted != away || requestedSize != mode || !touchReady()) return@postDelayed
             val y = (from - 150 * unit * minOf(i, STEPS) / STEPS).toInt()
             link.touch(SystemClock.uptimeMillis(), listOf("0 ${if (i == 0) 'd' else if (i > STEPS) 'u' else 'm'} $x $y"))
         }, i * 12L)
@@ -664,9 +689,17 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     override fun onFrame(frame: Frame, part: Rect?) {
         val first = this.frame == null
+        val resized = sessionWidth != frame.width || sessionHeight != frame.height
         this.frame = frame
+        sessionWidth = frame.width
+        sessionHeight = frame.height
         keys.drawn(frame, part)
         onNewFrame(frame, part)
+        if (resized && !first) main.post {
+            if (this.frame === frame && state == State.Running) {
+                onState(state)
+            }
+        }
         if (first) main.post {
             if (state != State.Starting) return@post
             keyless = SystemClock.uptimeMillis()
@@ -686,7 +719,12 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     override fun onWifi(line: String) = wifi.take(line)
 
-    override fun onMotor(line: String) = motor.take(line)
+    override fun onMotor(line: String) = motor.take(line, windows.guestVibration)
+
+    fun setGuestVibration(enabled: Boolean) {
+        windows.guestVibration = enabled
+        if (!enabled) motor.stop()
+    }
 
     override fun onAndroidApp(id: String) {
         main.post { openAndroidApp(id) }
@@ -744,26 +782,6 @@ class Session private constructor(private val context: Context) : Link.Listener 
         /** The phone's screen, whatever the device's is: the system has its pictures and layouts for this one only. */
         const val WIDTH = 1440
         const val HEIGHT = 2560
-
-        /** Upper bound matching `kScreenMost` in `kernel/src/win32k/host.hpp`. */
-        private const val MAX_DIMENSION = 3840
-        private const val MIN_DIMENSION = 640
-
-        /** The size of Windows' screen on a display of that size, upright and aligned to 4 px. */
-        fun resolveResolution(
-            extendCutout: Boolean,
-            physW: Int,
-            physH: Int,
-            topInset: Int,
-        ): Pair<Int, Int> {
-            if (physW <= 0 || physH <= 0) return WIDTH to HEIGHT
-            val portraitW = minOf(physW, physH)
-            val fullH = maxOf(physW, physH)
-            val usableH = if (extendCutout) fullH else (fullH - topInset.coerceAtLeast(0))
-            val w = (portraitW and 3.inv()).coerceIn(MIN_DIMENSION, MAX_DIMENSION)
-            val h = (usableH and 3.inv()).coerceIn(MIN_DIMENSION, MAX_DIMENSION)
-            return w to h
-        }
 
         /** So many times a finger that is made up moves. */
         private const val STEPS = 10

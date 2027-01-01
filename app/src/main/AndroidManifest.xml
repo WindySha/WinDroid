@@ -50,8 +50,7 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|uiMode|smallestScreenSize|density"
             android:exported="true"
-            android:launchMode="singleTask"
-            android:screenOrientation="portrait">
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -78,7 +77,6 @@
             android:name=".AppsActivity"
             android:exported="false"
             android:label="@string/android_apps"
-            android:screenOrientation="portrait"
             android:theme="@style/Settings"
             android:taskAffinity="${applicationId}.apps" />
         <!-- Settings in its own task so opening from the launcher shortcut leaves Windows' task untouched. -->
@@ -86,21 +84,18 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="@string/settings_title"
-            android:screenOrientation="portrait"
             android:theme="@style/Settings"
             android:taskAffinity="${applicationId}.settings" />
         <activity
             android:name=".FilesActivity"
             android:exported="false"
             android:label="@string/files_title"
-            android:screenOrientation="portrait"
             android:theme="@style/Settings"
             android:taskAffinity="${applicationId}.files" />
         <activity
             android:name=".InstallActivity"
             android:exported="true"
             android:label="@string/installer_intent_label"
-            android:screenOrientation="portrait"
             android:theme="@style/Settings"
             android:taskAffinity="${applicationId}.install">
             <!-- Open Windows app packages by MIME type from Android file managers / browsers. -->

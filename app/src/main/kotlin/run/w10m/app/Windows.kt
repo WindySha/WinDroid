@@ -33,7 +33,9 @@ class Windows(private val context: Context) {
         val totalBytes: Long?,
         val bytesPerSec: Long?,
         val host: String?,
+        val savingArchive: Boolean = false,
     )
+    enum class ArchiveResult { SAVED, NOT_ENOUGH_SPACE, FAILED }
     /** What is done with the drive: the first two by the app, the others by the unpacker. */
     enum class Work(val title: Int, val hint: Int) {
         DOWNLOAD(R.string.downloading, R.string.downloading_hint),
@@ -100,15 +102,22 @@ class Windows(private val context: Context) {
     /** How often the phone has been started, from 1. */
     private val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 1).coerceAtLeast(1)
 
-    /** Whether to use the Android device's portrait resolution, or else 1440x2560. Counts from the next start of Windows. */
-    var nativeResolution: Boolean
-        get() = choices.getBoolean("native_resolution", true)
-        set(on) = choices.edit().putBoolean("native_resolution", on).apply()
+    /** The guest framebuffer size, applied on the next Windows start. */
+    var guestResolutionMode: GuestResolutionMode
+        get() = GuestResolutionMode.fromPreference(
+            choices.getString("guest_resolution_mode", null),
+            choices.getBoolean("native_resolution", true),
+        )
+        set(mode) = choices.edit()
+            .putString("guest_resolution_mode", mode.preference)
+            // Older QA versions still get the corresponding legacy native/classic choice.
+            .putBoolean("native_resolution", mode == GuestResolutionMode.NATIVE)
+            .apply()
 
-    /** Whether Windows at the device's own resolution also gets the height of the status bar and camera cutout. */
-    var extendIntoCutout: Boolean
-        get() = choices.getBoolean("extend_into_cutout", false)
-        set(on) = choices.edit().putBoolean("extend_into_cutout", on).apply()
+    /** Host-side switch: no gesture feedback is fabricated; only guest motor requests are forwarded. */
+    var guestVibration: Boolean
+        get() = choices.getBoolean("guest_vibration", true)
+        set(on) = choices.edit().putBoolean("guest_vibration", on).apply()
 
     /** Whether to automatically compile new or modified 32-bit libraries and apps on startup and in background. */
     // Off unless chosen: 1696 of an image's 1799 modules took 13 GB and six and a half minutes in a virtual machine, all before
@@ -119,9 +128,7 @@ class Windows(private val context: Context) {
 
     /** Resolved refresh rate for Windows and Android's Surface, clamped to a safe range. */
     fun effectiveRefreshRate(displayMaxHz: Int): Int {
-        val maxHz = displayMaxHz.coerceIn(30, 240)
-        val chosen = refreshRate
-        return if (chosen in 30..240) minOf(chosen, maxHz) else maxHz
+        return guestResolutionMode.refreshTarget(refreshRate, displayMaxHz)
     }
 
     /** Whether there is a choice: the driver is a file of ours on Windows' drive, and not every image has it. */
@@ -318,7 +325,7 @@ class Windows(private val context: Context) {
      * mirror fails or drops below [MIN_BYTES_PER_SECOND] over [SPEED_WINDOW_MS], optional SHA-256 verification
      * against `<asset>.sha256`, and pack-index verification before promoting it to [chosen].
      */
-    fun download(cancelled: () -> Boolean, progress: (DownloadProgress) -> Unit) {
+    fun download(cancelled: () -> Boolean, progress: (DownloadProgress) -> Unit): ArchiveResult {
         // Drop any partial download left over from an earlier IMAGE_TAG so resume never mixes two files.
         val prevTag = downloadingTag.takeIf { it.isFile }?.let { runCatching { it.readText().trim() }.getOrNull() }
         if (prevTag != imageTag) {
@@ -387,10 +394,11 @@ class Windows(private val context: Context) {
         if (cancelled()) throw IOException("cancelled")
 
         // Verify pack footer & index, and confirm there is enough space to unpack.
+        val need: Long
         try {
             RandomAccessFile(downloading, "r").channel.use { ch -> endOf(ch, ch.size()) }
             val unpacked = look(downloading)
-            val need = RESERVE + if (ask() == Ask.INSTALL && !part.exists()) unpacked else 0L
+            need = RESERVE + if (ask() == Ask.INSTALL && !part.exists()) unpacked else 0L
             if (context.filesDir.usableSpace < need) throw IOException(tooFull(context.filesDir.usableSpace, need))
         } catch (e: IOException) {
             if (e.message == context.getString(R.string.pack_wrong)) {
@@ -409,6 +417,27 @@ class Windows(private val context: Context) {
             .remove(SKIPPED_IMAGE_TAG)
             .remove(SKIPPED_IMAGE_SHA256)
             .apply()
+
+        // Keep an independently importable pack before the normal private-image cleanup.
+        // Never consume the reserve required for installing Windows; a failed export is non-fatal.
+        val length = chosen.length()
+        if (context.filesDir.usableSpace - need < length) return ArchiveResult.NOT_ENOUGH_SPACE
+        return try {
+            var lastReport = -1L
+            progress(DownloadProgress(0f, 0L, length, null, null, true))
+            WindowsFiles.exportToAndroidDownloads(context, chosen, cancelled) { copied ->
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastReport >= 200 || copied == length) {
+                    lastReport = now
+                    progress(DownloadProgress(copied.toFloat() / length, copied, length, null, null, true))
+                }
+            }
+            ArchiveResult.SAVED
+        } catch (e: Exception) {
+            if (cancelled()) throw e
+            Log.w(Session.TAG, "Could not save image to Android Downloads", e)
+            ArchiveResult.FAILED
+        }
     }
 
     private class OfficialNotFoundException(message: String) : IOException(message)

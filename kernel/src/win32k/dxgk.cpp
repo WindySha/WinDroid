@@ -296,7 +296,7 @@ constexpr u32 kInternal = 0x80000000;  // DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERN
 
 // DISPLAYCONFIG_VIDEO_SIGNAL_INFO {pixel rate, lines and pictures in a second, visible and total size, standard, line order}
 static void describe_signal(u64 p) {
-    const u32 w = g_config.screen_w, h = g_config.screen_h, rate = g_config.refresh_rate;
+    const u32 w = screen_w(), h = screen_h(), rate = g_config.refresh_rate;
     *gp<u64>(p) = u64(w) * h * rate;
     const u32 rest[10] = {h * rate, 1, rate, 1, w, h, w, h, 255 /* some other standard */, 1 /* progressive */};
     std::memcpy(gp<void>(p + 8), rest, sizeof rest);
@@ -317,6 +317,7 @@ NTSYS(NtUserGetDisplayConfigBufferSizes) {
 // layouts are the public ones, which MinUser.dll passes on as they are (the desktop's user32 of 26100 takes apart
 // paths of 0xd8 bytes).
 NTSYS(NtUserQueryDisplayConfig) {
+    UserGuard display_state;
     const u32 flags = c.arg32(0), luid = display_luid();
     const u64 paths = c.arg(2), modes = c.arg(4), topology = c.arg(5);
     if (!windows_mobile()) return st::NOT_SUPPORTED;
@@ -332,7 +333,7 @@ NTSYS(NtUserQueryDisplayConfig) {
                           1 /* active */};
     std::memcpy(gp<void>(paths), path, sizeof path);
     // DISPLAYCONFIG_MODE_INFO {source 1 or target 2, id, LUID, the mode}
-    const u32 source[16] = {1, 0, luid, kLuidHigh, u32(g_config.screen_w), u32(g_config.screen_h), 4 /* 32 bits */}, target[4] = {2, 0, luid, kLuidHigh};
+    const u32 source[16] = {1, 0, luid, kLuidHigh, u32(screen_w()), u32(screen_h()), 4 /* 32 bits */}, target[4] = {2, 0, luid, kLuidHigh};
     std::memcpy(gp<void>(modes), source, sizeof source);
     std::memcpy(gp<void>(modes + 0x40), target, sizeof target);
     describe_signal(modes + 0x50);
@@ -352,6 +353,7 @@ static void describe_adapters(u64 p, bool gpu) {
 
 // NtUserDisplayConfigGetDeviceInfo(header {type, size, LUID, id})
 NTSYS(NtUserDisplayConfigGetDeviceInfo) {
+    UserGuard display_state;
     u64 p = c.arg(0);
     if (!p) return st::INVALID_PARAMETER;
     i32 type = *gp<i32>(p);
@@ -373,8 +375,8 @@ NTSYS(NtUserDisplayConfigGetDeviceInfo) {
         return st::SUCCESS;
     case 3:  // GET_TARGET_PREFERRED_MODE {width, height, its signal}
         if (size < 0x50) return st::INVALID_PARAMETER;
-        *gp<u32>(p + 0x14) = static_cast<u32>(g_config.screen_w);
-        *gp<u32>(p + 0x18) = static_cast<u32>(g_config.screen_h);
+        *gp<u32>(p + 0x14) = static_cast<u32>(screen_w());
+        *gp<u32>(p + 0x18) = static_cast<u32>(screen_h());
         describe_signal(p + 0x20);
         return st::SUCCESS;
     case 6:  // GET_TARGET_BASE_TYPE: what the technology is without wires and docks between
@@ -398,11 +400,11 @@ NTSYS(NtUserDisplayConfigGetDeviceInfo) {
         std::memset(gp<void>(p + 0x14), 0, size - 0x14);
         describe_adapters(p, gpu);
         if (*gp<i32>(p + 0x10) < 0) return st::SUCCESS;  // no source: only the adapter is wanted
-        gp<i32>(p + 0x66C)[2] = g_config.screen_w;       // where it is on the desktop
-        gp<i32>(p + 0x66C)[3] = g_config.screen_h;
+        gp<i32>(p + 0x66C)[2] = screen_w();       // where it is on the desktop
+        gp<i32>(p + 0x66C)[3] = screen_h();
         put(p + 0x67C, u"\\\\.\\DISPLAY1");
-        *gp<u32>(p + 0x784) = static_cast<u32>(g_config.screen_w);
-        *gp<u32>(p + 0x788) = static_cast<u32>(g_config.screen_h);
+        *gp<u32>(p + 0x784) = static_cast<u32>(screen_w());
+        *gp<u32>(p + 0x788) = static_cast<u32>(screen_h());
         *gp<u32>(p + 0x790) = g_config.refresh_rate;  // refreshed so often in a second,
         *gp<u32>(p + 0x794) = 1;
         *gp<u32>(p + 0x798) = 1;  // not rotated,

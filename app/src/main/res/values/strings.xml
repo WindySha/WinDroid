@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name" translatable="false">WinDroid</string>
+    <string name="app_name" translatable="false">WinDroid CRONCH Perf QA</string>
     <string name="ask_install">Install Windows</string>
     <string name="ask_install_text">Download the system image %1$s, or import a windows.w10p file that you have already.</string>
     <string name="ask_repair">Windows has to be repaired</string>
@@ -362,10 +362,15 @@
     <string name="settings_display">Display</string>
     <string name="display_resolution_default">Next start: %1$d × %2$d (16:9)</string>
     <string name="display_resolution_native">Next start: %1$d × %2$d (native)</string>
-    <string name="native_resolution">Use native device resolution</string>
-    <string name="native_resolution_about">On (default): Windows has the shape of this phone’s screen. Off: 1440×2560 (16:9), for which Windows 10 Mobile was designed. Try that if the Start screen or another part looks wrong. Applies from the next start.</string>
-    <string name="extend_cutout">Extend into status bar &amp; camera cutout</string>
-    <string name="extend_cutout_about">Only with the native resolution. When off (default), Windows stays below the status bar and camera cutout. When on, it uses the full screen height, and the camera may cover a part of it.</string>
+    <string name="guest_resolution_change">Change Windows render resolution</string>
+    <string name="guest_resolution_help">Lower experimental 16:9 modes reduce pixels drawn by Windows; Android fits the result without cropping. Automatic refresh targets up to 60 Hz in Balanced and Light modes; manual refresh choices take precedence. They apply after restarting Windows, may be less sharp, and some guest apps may not work. If needed, return to classic 1440 × 2560. Native safe-area mode preserves current behavior.</string>
+    <string name="guest_resolution_native_option">Native safe area</string>
+    <string name="guest_resolution_classic_option">Classic · 1440 × 2560</string>
+    <string name="guest_resolution_balanced_option">Balanced · 1080 × 1920 (experimental)</string>
+    <string name="guest_resolution_light_option">Light · 720 × 1280 (experimental)</string>
+    <string name="display_resolution_performance">Next start: %1$d × %2$d (experimental 16:9)</string>
+    <string name="guest_vibration">Allow Windows vibration</string>
+    <string name="guest_vibration_about">Forward genuine Windows motor requests when Android touch vibration is also enabled. No vibration is added to ordinary taps.</string>
     <string name="display_restart_message">The new resolution applies from the next start of Windows.</string>
 
     <!-- Host CPU & OS architecture -->
@@ -412,4 +417,8 @@
     <string name="android_home_on">Windows as the home screen</string>
     <string name="android_home_about">Android\'s Home button leads to Windows\' Start. Android asks once more. Windows then starts with the phone\'s first unlock and needs memory all the time.</string>
     <string name="pinned_no_apps">Unpin WinDroid first: Android opens no other app while it is pinned.</string>
+    <string name="saving_image_downloads">Saving a copy to Downloads/WinDroid…</string>
+    <string name="image_downloads_saved">Windows image saved in Downloads/WinDroid.</string>
+    <string name="image_downloads_no_space">Not enough space for a Downloads copy. Installing Windows normally.</string>
+    <string name="image_downloads_failed">Could not save the Downloads copy. Installing Windows normally.</string>
 </resources>
