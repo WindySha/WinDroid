@@ -193,7 +193,7 @@ Android 8.0 is left out because there was nothing to try it on.
 
 What was run [measured, one virtual machine each with 8.1, 9, 10 and 11, Linux 6.12]: the first start up to the wizard's first page; with a drive whose first
 run was finished Start, Calculator, Notes+ with Windows' keyboard, Alarms & Clock, a page over HTTPS in Browser+, Android's keys, the app's own pages
-with Android's keyboard, being the home screen, and turning off. These machines have neither SELinux nor Android's filter for system calls. So
+with Android's keyboard, being the home screen (on 8.1 only up to Android's page for it), and turning off. These machines have neither SELinux nor Android's filter for system calls. So
 the filter's list of each version was put on by a small program through the property `wrap.run.w10m.app`; SELinux' rules were only read. Not run: a phone, a
 Linux older than 6.12, the camera, Wi-Fi, and sound on 8.1 and 9, whose audio service is a dummy in these machines. On 10 and 11 a stream ran.
 The kernel's own tests ran under the lists of 8.1, 9, 10 and 12. Ten of 120 failed on 10 and 12, and on 12 with the
