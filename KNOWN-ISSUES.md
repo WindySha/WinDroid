@@ -16,6 +16,9 @@ State of 0.8.1. "Tested" means virtual machines with Android 12 and 16 unless a 
   0.7 and was repaired in 0.7.1, which has not been confirmed on that phone yet.
 - **Android ends an app's child processes beyond 32**, and Windows with them. Turn on *Disable child process restrictions* in the
   developer options; the app leads there. Without it WinDroid keeps its processes few, and closes apps in the background sooner.
+- **Android 8.1 to 11** are supported by the code, but nobody has run WinDroid there yet. Known from reading: only the software adapter, as on
+  Android 12; released APKs cannot be installed on 8.1, because their signature needs Android 9. Phones of that time have an older Linux, which a
+  virtual machine does not show.
 - Android 12, and some phones with 13, have no switch for that; it takes a command over adb, which the app shows.
 - Windows fills the screen in the phone's own resolution, although it only has pictures for 1440x2560: some of its pages may look odd. Without *Use
   native device resolution* (Settings → System) the picture is 1440x2560, scaled to the screen, with black borders.

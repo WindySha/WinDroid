@@ -2,6 +2,11 @@
 
 Versions before 0.7.3 were never published; they are listed so that the numbers make sense.
 
+## Not released yet
+
+- **Android 8.1 to 11**: the app no longer asks for Android 12. It has not been run on these versions yet. They have the software adapter only, and
+  a released APK needs Android 9 because of its signature.
+
 ## 0.8.1
 
 - **Your Android apps in Windows' list and on Start**: with icons in Windows' style, each in its own colour or all in Windows'. A tap opens the app

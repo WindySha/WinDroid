@@ -33,7 +33,7 @@ android {
 
     defaultConfig {
         applicationId = "run.w10m.app"
-        minSdk = 31
+        minSdk = 27
         // Not 28, which would allow execve() and execmod for files of the app: see docs/research/05-app-packaging.md.
         targetSdk = minOf(36, compileSdkVer)
         versionCode = appVersionCode
@@ -93,13 +93,13 @@ abstract class Cargo @Inject constructor(private val exec: ExecOperations) : Def
         // The only directory there is the one for this computer: darwin-x86_64, linux-x86_64, windows-x86_64.
         val tools = ndk.get().dir("toolchains/llvm/prebuilt").asFile.listFiles().orEmpty().map { it.resolve("bin") }.firstOrNull { it.isDirectory }
             ?: throw GradleException("no compiler in the NDK ${ndk.get()}")
-        val clang = tools.resolve(if (isWin) "aarch64-linux-android31-clang.cmd" else "aarch64-linux-android31-clang").path
-        val clangxx = tools.resolve(if (isWin) "aarch64-linux-android31-clang++.cmd" else "aarch64-linux-android31-clang++").path
+        val clang = tools.resolve(if (isWin) "aarch64-linux-android27-clang.cmd" else "aarch64-linux-android27-clang").path
+        val clangxx = tools.resolve(if (isWin) "aarch64-linux-android27-clang++.cmd" else "aarch64-linux-android27-clang++").path
         val ar = tools.resolve(if (isWin) "llvm-ar.exe" else "llvm-ar").path
         exec.exec {
             workingDir = crate.get().asFile
             commandLine(cargo.path, "build", "--release", "--locked", "--target", "aarch64-linux-android")
-            // Before what ~/.cargo/config.toml says, so that every computer builds the same. 31 is minSdk.
+            // Before what ~/.cargo/config.toml says, so that every computer builds the same. 27 is minSdk.
             environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)
             environment("CC_aarch64_linux_android", clang)
             environment("CXX_aarch64_linux_android", clangxx)

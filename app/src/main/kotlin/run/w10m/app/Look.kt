@@ -18,6 +18,7 @@ import android.graphics.drawable.StateListDrawable
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
 import android.graphics.fonts.FontStyle
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
@@ -27,9 +28,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.WindowInsets
-import android.view.WindowInsetsController
-import android.view.WindowManager
 import android.view.animation.PathInterpolator
 import android.widget.Button
 import android.widget.CompoundButton
@@ -86,9 +84,9 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
      * everything here is as large as it is there. Android's own unit is another one on most phones.
      */
     val shape = Session.get(context).shape()
-    private val unit = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.run {
-        val top = if (shape.belowBars) top(windowInsets) else 0
-        shape.unit * minOf(minOf(bounds.width(), bounds.height()) / shape.width.toFloat(), (maxOf(bounds.width(), bounds.height()) - top) / shape.height.toFloat())
+    private val unit = Bars.screen(context).run {
+        val above = if (shape.belowBars) top else 0
+        shape.unit * minOf(minOf(width, height) / shape.width.toFloat(), (maxOf(width, height) - above) / shape.height.toFloat())
     }
 
     /** How wide Windows' screen is seen. */
@@ -123,7 +121,7 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
     /** What stands over a part of a page. */
     fun heading(what: CharSequence = "") = text(20f).apply {
         text = what
-        isAccessibilityHeading = true
+        asHeading()
     }
 
     fun icon(what: Int, color: Int) = ImageView(context).apply {
@@ -221,7 +219,7 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
     fun scroll(what: View) = ScrollView(context).apply {
         isFillViewport = true
         scrollBarSize = epx(2)
-        verticalScrollbarThumbDrawable = GradientDrawable().apply { setColor(part(0.5f)) }
+        if (Build.VERSION.SDK_INT >= 29) verticalScrollbarThumbDrawable = GradientDrawable().apply { setColor(part(0.5f)) }
         addView(what)
     }
 
@@ -274,6 +272,9 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
          */
         private fun load(context: Context, face: Face): Typeface? {
             val fonts = File(context.filesDir, FONTS)
+            // Android 8 and 9 read it from its file, and take Chinese from their own fonts: they know no row of several.
+            if (Build.VERSION.SDK_INT < 29) return File(fonts, face.file).takeIf { it.isFile }
+                ?.let { runCatching { Typeface.Builder(it).setWeight(face.weight).setFallback(face.android).build() }.getOrNull() }
             fun family(name: String, number: Int = 0): FontFamily {
                 val bytes = File(fonts, name).inputStream().channel.use { c ->
                     ByteBuffer.allocateDirect(c.size().toInt()).also { while (it.hasRemaining() && c.read(it) >= 0) Unit }
@@ -296,9 +297,6 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
         private const val CHINESE = "msyh.ttc"
         private var chinese: FontFamily? = null
 
-        /** The place that Android's bar and the camera take of the screen at its top, whether the bar is to be seen or not. */
-        fun top(insets: WindowInsets) = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
-
         /**
          * Windows' own signs, from its font; null as long as there is none. Its status bar has them.
          */
@@ -307,22 +305,12 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
         }
 
         private var signs: Typeface? = null
-
-        /** The page goes on under Android's bars, on every version alike. */
-        fun bars(activity: Activity) {
-            activity.window.setDecorFitsSystemWindows(false)
-            // Nothing that can be read is under the bar at the bottom: no veil there.
-            activity.window.isNavigationBarContrastEnforced = false
-        }
-
-        /** Dark signs in Android's bars over a [light] page, and the other way round. */
-        fun dress(activity: Activity, light: Boolean) = dress(activity.window.insetsController, light)
-
-        fun dress(bars: WindowInsetsController?, light: Boolean) {
-            val both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            bars?.setSystemBarsAppearance(if (light) both else 0, both)
-        }
     }
+}
+
+/** For those who have the screen read out. Android 8 has no such sign. */
+fun View.asHeading() {
+    if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
 }
 
 /** Windows' switch, with "On" or "Off" beside it. It can be tapped, or its knob pulled over. */

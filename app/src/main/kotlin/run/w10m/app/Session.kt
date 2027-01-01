@@ -11,8 +11,6 @@ import android.os.SystemClock
 import android.system.OsConstants
 import android.text.format.Formatter
 import android.util.Log
-import android.view.WindowInsets
-import android.view.WindowManager
 import android.widget.Toast
 import kotlin.math.ceil
 
@@ -63,12 +61,12 @@ class Session private constructor(private val context: Context) : Link.Listener 
     /** The size of Windows' screen from the next start on. The display is asked each time: one that folds has two sizes. */
     fun targetResolution(): Pair<Int, Int> {
         if (!windows.nativeResolution) return WIDTH to HEIGHT
-        val display = context.getSystemService(WindowManager::class.java).maximumWindowMetrics
+        val display = Bars.screen(context)
         return resolveResolution(
             extendCutout = windows.extendIntoCutout,
-            physW = display.bounds.width(),
-            physH = display.bounds.height(),
-            topInset = display.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top,
+            physW = display.width,
+            physH = display.height,
+            topInset = display.top,
         )
     }
     var state: State = State.Off
