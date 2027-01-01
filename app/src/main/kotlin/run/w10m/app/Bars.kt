@@ -88,9 +88,12 @@ object Bars {
             if (yes) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars())
         } else {
             val view = window.decorView
-            // These Androids forget at the home key what a window has hidden: it says so again when it is back in front.
-            if (view.getTag(R.id.bars_hidden) == null) view.viewTreeObserver.addOnWindowFocusChangeListener { front ->
-                if (front && hidden(window)) flags(window, GONE, true)
+            // These Androids take it back from the window at the home key, and 8.1 also when the keyboard comes. So the window says it again:
+            // at once, for the time after the keyboard, and when it is back in front.
+            if (view.getTag(R.id.bars_hidden) == null) {
+                fun again() = if (hidden(window)) flags(window, GONE, true) else Unit
+                view.setOnSystemUiVisibilityChangeListener { again() }
+                view.viewTreeObserver.addOnWindowFocusChangeListener { front -> if (front) again() }
             }
             view.setTag(R.id.bars_hidden, yes)
             flags(window, GONE, yes)
