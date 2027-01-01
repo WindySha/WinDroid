@@ -9,6 +9,7 @@ IMPORT int ReadFile(HANDLE, void*, u32, u32*, void*);
 IMPORT int DeviceIoControl(HANDLE, u32, void*, u32, void*, u32, u32*, void*);
 IMPORT int CloseHandle(HANDLE);
 IMPORT void Sleep(u32);
+IMPORT u32 RegGetValueW(HANDLE, const u16*, const u16*, u32, u32*, void*, u32*);
 
 static HANDLE g_ril;
 static u32 g_in[256], g_bytes;  // what came last: the type, then for an answer the result, the command, the context and the data
@@ -85,6 +86,11 @@ void start(void) {
     u32 done, half[2] = {3, 44};
     r = WriteFile(g_ril, half, sizeof half, &done, 0);
     say("half a request: %d, error %d\n", r, GetLastError());
+    // Without a card no dialog says so at each start.
+    u32 prompt = 9, size = sizeof prompt;
+    RegGetValueW((HANDLE)(i64)(i32)0x80000002, L"SOFTWARE\\Microsoft\\PolicyManager\\current\\device\\Experience",
+                 L"AllowSIMErrorDialogPromptWhenNoSIM", 0x10, 0, &prompt, &size);
+    say("a dialog about no card: %d\n", prompt);
     // The driver of the modems' network adapters has none, and takes no other request.
     HANDLE wwan = CreateFileW(L"\\\\.\\WwanProt", 0xC0000000, 3, 0, 3, 0, 0);
     u32 count = 99;

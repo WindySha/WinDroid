@@ -817,6 +817,7 @@ App 用五种行告诉内核，经过与触摸相同的通道（08-input.md）�
 | 其他全部：电话、短信、IMSI、短信中心、PIN | 用 0x81000001 拒绝。Android 不让任何 App 替 Windows 做这些，也不编造 |
 
 - 信号格要靠 `WwanSvc`：问 44 和 45 的是它（没有它，总是“无 SIM 卡”）【测】。映像里它是禁用的，`registry.cpp` 让它启动，在它之前只等 `RpcSs` 和 `wcmsvc`；用微软原来的列表就没有信号格【测】。没有移动网卡：移动数据走 Android，Windows 看到的是以太网。这类网卡的驱动 `\Device\WwanProt` 只会回答“一张也没有”：没有这个设备时，服务第二次尝试后以 4206 结束，信号格就只靠一个已停止的服务的线程【测】。
+- 有了 `WwanSvc`，没插卡的手机每次启动，`PhoneShellUI.dll` 都会弹出一个盖住一切的对话框：“SIM error. The SIM card is missing or invalid”【测】。微软为它准备了策略：`PolicyManager\current\device\Experience` 里的 `AllowSIMErrorDialogPromptWhenNoSIM`，`registry.cpp` 把它设为 0，对话框就不再出现【测】。这个策略只管“没有卡”；卡有故障时照样提示【读自 `_GetDialogTypeFromSimState`】。
 - 在虚拟机里用手写的行看到过：0 到 5 格，无服务，漫游，无卡，两张卡，以及 Windows 运行时它们之间的每种变化。App 这一边用真卡的情况没有测过。
 - Windows 只问一次有几个卡槽。后来才插的第二张卡，要到 Windows 下次启动才显示。
 - 等着输 PIN 的卡算作没有。只有 5G 时，Windows 不认识这个制式。不给制式时，不管信号多强它都只显示一格【测】，所以这时告诉它是 LTE。

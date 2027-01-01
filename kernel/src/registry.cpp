@@ -2010,6 +2010,13 @@ static void mount_all() {
             reg_set_value(*wwan, u"DependOnService", reg::REG_MULTI_SZ, reinterpret_cast<const u8*>(kNeeds), sizeof kNeeds);
         }
     }
+    // 2d. With that service, Windows knows that there is no SIM card, and PhoneShellUI.dll said so in a dialog at each start ("SIM error").
+    // Android has the card, and a tablet has none: so Microsoft's own policy for this dialog says no. A card with a fault still gets one.
+    {
+        RegNode* policy = &ensure(machine, u"SOFTWARE", false);
+        for (const char16_t* k : {u"Microsoft", u"PolicyManager", u"current", u"device", u"Experience"}) policy = &ensure(*policy, k, false);
+        if (!reg_value(*policy, u"AllowSIMErrorDialogPromptWhenNoSIM")) set_dword(*policy, u"AllowSIMErrorDialogPromptWhenNoSIM", 0);
+    }
     // 3. Tips (WhatsNew.Store.exe) and Settings -> System -> About (phoneinfo.dll) query DeviceTargetingInfo.
     // The phone's own maker, model and firmware from Android's properties, preserving any user-customized PhoneFriendlyName.
     // Every process does this for itself at its start, so only what stays the same while the phone is on may be used here.

@@ -20,6 +20,7 @@ told: signal of 0: system 10, 3 bars
 the card's numbers: 2 2
 a call: 2, a message: 2
 half a request: 0, error 87
+a dialog about no card: 0
 adapters of a modem: 1, 0
 with no room for the number: 0, error 50
 something else: 0, error 50

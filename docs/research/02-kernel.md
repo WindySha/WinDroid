@@ -1234,6 +1234,10 @@ radio, and the operator's name and number. Windows gets these, and is told of ch
   [measured]. There is no mobile network card: mobile data goes through Android, and Windows sees it as Ethernet. Of the driver of such
   cards, `\Device\WwanProt`, there is only the answer that it has none: without the device the service ends with 4206 after its second
   try, and the bars then hang on threads of a stopped service [measured].
+- With `WwanSvc`, `PhoneShellUI.dll` put a dialog over everything at each start of a phone without a card: "SIM error. The SIM card is missing
+  or invalid" [measured]. Microsoft has a policy for it, `AllowSIMErrorDialogPromptWhenNoSIM` in `PolicyManager\current\device\Experience`, and
+  `registry.cpp` sets it to 0: no dialog any more [measured]. It is asked for "no card" only; a card with a fault still gets its dialog [read
+  in `_GetDialogTypeFromSimState`].
 - Seen in the virtual machine with lines typed in: 0 to 5 bars, no service, roaming, no card, two cards, and each change between them while
   Windows runs. The app's side with a real card is not measured.
 - Windows asks once how many slots there are. A second card that comes later shows after the next start of Windows.
