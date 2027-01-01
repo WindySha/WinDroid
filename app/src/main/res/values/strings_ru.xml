@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name" translatable="false">WinDroid</string>
-    <string name="ask_install">Install Windows</string>
-    <string name="ask_install_text">Download the system image %1$s, or import a windows.w10p file that you have already.</string>
+    <string name="ask_install">Установка Windows</string>
+    <string name="ask_install_text">Загрузите образ системы %1$s, или импортируйте имеющийся файл windows.w10p с вашего устройства</string>
     <string name="ask_repair">Windows has to be repaired</string>
     <string name="ask_repair_text">It was cut off during its first start or an update and cannot go on from there. Download the system image %1$s again or import a local file; Windows starts as soon as it is repaired.</string>
     <string name="ask_update">A new system image is there</string>
@@ -9,10 +9,10 @@
     <string name="ask_wrong">The image was not installed</string>
     <string name="download_image">Download image</string>
     <string name="download_update">Download &amp; update</string>
-    <string name="download_go_on">Resume download</string>
-    <string name="cancel_download">Cancel download</string>
+    <string name="download_go_on">Продолжить загрузку</string>
+    <string name="cancel_download">Отменить загрузку</string>
     <string name="skip_update">Start without updating</string>
-    <string name="pick">Import local image file</string>
+    <string name="pick">Импортировать локальный файл</string>
     <string name="pack_wrong">This file is not a Windows pack, or it is not complete.</string>
     <string name="pack_cut_off">The file was not copied to its end. Please choose it again.</string>
     <string name="pack_damaged">The Windows pack is damaged. Download it again or import another local file.</string>
@@ -36,8 +36,8 @@
     <string name="repairing_hint">Its first start was cut off before it had finished setting itself up, and it cannot go on from there. It starts anew as soon as this is done.</string>
     <string name="updating">Updating Windows</string>
     <string name="updating_hint">Your files and settings stay. You can leave the app; it goes on.</string>
-    <string name="compiling">Compiling system libraries</string>
-    <string name="compiling_hint">Pre-compiling 32-bit libraries and apps to ARM64 for faster launches. You can leave the app; it continues in the background.</string>
+    <string name="compiling">Компиляция системных библиотек</string>
+    <string name="compiling_hint">Предварительная компиляция 32-разрядных библиотек и приложений в ARM64 для ускорения запуска. Вы можете закрыть приложение; компиляция продолжится в фоне.</string>
     <string name="compiling_preparing">Preparing AOT compiler…</string>
     <string name="compiling_done">Optimization complete — starting Windows…</string>
     <string name="aot_skip">Skip</string>
@@ -364,11 +364,11 @@
     <string name="installer_cert_badge">Certificate</string>
 
     <!-- Display Resolution & Cutout -->
-    <string name="settings_display">Display</string>
-    <string name="display_resolution_default">Next start: %1$d × %2$d (16:9)</string>
-    <string name="display_resolution_native">Next start: %1$d × %2$d (native)</string>
-    <string name="native_resolution">Use native device resolution</string>
-    <string name="native_resolution_about">On (default): Windows has the shape of this phone’s screen. Off: 1440×2560 (16:9), for which Windows 10 Mobile was designed. Try that if the Start screen or another part looks wrong. Applies from the next start.</string>
+    <string name="settings_display">Разрешение экрана</string>
+    <string name="display_resolution_default">Следующий запуск с разрешением: %1$d × %2$d (16:9)</string>
+    <string name="display_resolution_native">Следующий запуск с разрешением устройства: %1$d × %2$d</string>
+    <string name="native_resolution">Использовать родное разрешение устройства</string>
+    <string name="native_resolution_about">По умолчанию включено: Windows применит форму экрана телефона. При отключении используется разрешение: 1440×2560 (16:9), родное разрешение Windows 10 Mobile. Используйте его если начальный экран или другая часть выглядит неправильно. Применяется при следующем запуске.</string>
     <string name="extend_cutout">Extend into status bar &amp; camera cutout</string>
     <string name="extend_cutout_about">Only with the native resolution. When off (default), Windows stays below the status bar and camera cutout. When on, it uses the full screen height, and the camera may cover a part of it.</string>
     <string name="settings_vibration">Vibration</string>
@@ -377,24 +377,24 @@
     <string name="display_restart_message">The new resolution applies from the next start of Windows.</string>
 
     <!-- Host CPU & OS architecture -->
-    <string name="settings_arch">CPU &amp; OS architecture</string>
-    <string name="arch_cpu_label">CPU</string>
-    <string name="arch_cores">%1$d cores</string>
-    <string name="arch_os_label">OS &amp; kernel</string>
-    <string name="arch_abi64_label">64-bit ABIs</string>
-    <string name="arch_abi32_label">32-bit ABIs</string>
-    <string name="arch_none_64_only">None (64-bit only)</string>
+    <string name="settings_arch">Архитектура процессора и операционной системы</string>
+    <string name="arch_cpu_label">Процессор</string>
+    <string name="arch_cores">%1$d ядер</string>
+    <string name="arch_os_label">Операционная система и ядро</string>
+    <string name="arch_abi64_label">64-разрядные архитектуры</string>
+    <string name="arch_abi32_label">32-разрядные архитектуры</string>
+    <string name="arch_none_64_only">отсутствуют (имеются только 64-разрядные)</string>
     <string name="arch_none">None</string>
-    <string name="arch_wow32_label">Windows 32-bit engine</string>
-    <string name="arch_wow32_value">AOT cache + dynarmic JIT</string>
-    <string name="arch_wow32_note_64only">This device is 64-bit only (no native ARM32 ABI). 32-bit Windows apps run via AOT pre-translation with dynarmic JIT fallback.</string>
-    <string name="arch_wow32_note_dual">Android reports 32-bit ABI support (%1$s), but Linux ARM64 cannot switch a 64-bit WoW64 process into AArch32 in-process, so 32-bit Windows apps still use AOT pre-translation with dynarmic JIT fallback.</string>
+    <string name="arch_wow32_label">32-разрядный движок Windows работает с помощью</string>
+    <string name="arch_wow32_value">кэша AOT и динамической компиляции JIT</string>
+    <string name="arch_wow32_note_64only">Это устройство имеет только 64-разрядные архитектуры (не имеет архитектур ARM32). 32-разрядные приложения Windows запускаются при предварительной трансляции AOT с запасной динамической компиляцией.</string>
+    <string name="arch_wow32_note_dual">Android сообщает о поддержке 32-разрядных архитектур (%1$s), но ядро Linux на архитектуре ARM64 не может сменять 64-разрядный процесс WoW64 на AArch32 при выполнении 64-разрядного процесса, поэтому 32-разрядные приложения Windows будут использовать предварительную трансляцию AOT с запасной динамической трансляцией.</string>
 
     <!-- Android apps in Windows' list -->
     <string name="android_apps">Android apps</string>
     <string name="android_apps_hint">In Windows\' app list, and opened from there</string>
-    <string name="android_apps_in_windows">In Windows</string>
-    <string name="android_apps_on">Show Android apps in Windows</string>
+    <string name="android_apps_in_windows">В Windows</string>
+    <string name="android_apps_on">Показывать Android приложения в Windows</string>
     <string name="android_apps_on_about">They are in Windows\' app list and can be pinned to Start. A tap opens the app itself, in Android; Android\'s Back or Home leads away from it.</string>
     <string name="android_apps_working">Windows is taking over the Android apps…</string>
     <string name="android_apps_later">Windows takes over the Android apps when it runs.</string>
