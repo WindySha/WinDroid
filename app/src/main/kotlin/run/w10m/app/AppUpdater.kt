@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * On each cold start, if [autoUpdateEnabled] is on and at least [CHECK_INTERVAL_MS] (12 hours) has
  * elapsed since the last check (or an unfinished download is pending), checks GitHub Releases
- * (`app-latest/update.json`) via [GitHubMirrors] (which finds the fastest mirror), downloads
+ * (`app-latest/update.json`, at GitHub and its mirrors: the highest version counts), downloads
  * and verifies the APK (SHA-256 + package name + version + signing certificate/lineage), and
  * prompts the user to install it with its release notes.
  *
@@ -211,11 +211,12 @@ class AppUpdater private constructor(private val app: Context) {
             val cancelled = { runId.get() != mine }
             try {
                 val client = UpdateClient(mirrors)
-                val latest = client.latest(cancelled)
+                val published = client.published(cancelled)
+                val latest = published.firstOrNull()
                 if (cancelled()) return@Thread
                 prefs.edit().putLong(KEY_CHECKED_AT, System.currentTimeMillis()).apply()
 
-                // A proxy might serve an older manifest briefly: keep an already-downloaded newer APK.
+                // All sources that answered may have been old ones: keep an already-downloaded newer APK.
                 if (before is State.Ready && latest != null && latest.versionCode < before.update.versionCode && before.apk.isFile) {
                     setState(before)
                     main.post { offer() }
@@ -238,7 +239,7 @@ class AppUpdater private constructor(private val app: Context) {
                 }
 
                 Log.i(TAG, "Update found: v${latest.versionName} (${latest.versionCode}), imageTag=${latest.imageTag}")
-                val ready = downloadAndVerify(client, latest, cancelled)
+                val ready = downloadNewest(client, published.filter { it.versionCode > installedVersionCode }, cancelled)
                 if (cancelled()) return@Thread
                 setState(ready)
                 main.post { offer() }
@@ -259,6 +260,23 @@ class AppUpdater private constructor(private val app: Context) {
                 }
             }
         }, "app-update").start()
+    }
+
+    /**
+     * Downloads the first of [updates], the newest. Any of the mirrors can offer a version that does not exist, and that must not
+     * keep the real one away: if nothing of it can be had, or the file is not ours, the next one is tried.
+     */
+    private fun downloadNewest(client: UpdateClient, updates: List<UpdateManifest>, cancelled: () -> Boolean): State.Ready {
+        for (update in updates.dropLast(1)) {
+            try {
+                return downloadAndVerify(client, update, cancelled)
+            } catch (e: Exception) {
+                val begun = File(dir, apkFile(update).name + PART_SUFFIX).length() > 0L
+                if (cancelled() || begun || (e as? Failure)?.reason == Reason.STORAGE) throw e
+                Log.w(TAG, "v${update.versionName} (${update.versionCode}) cannot be had, trying the next: ${e.message}")
+            }
+        }
+        return downloadAndVerify(client, updates.last(), cancelled)
     }
 
     private fun downloadAndVerify(

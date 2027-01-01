@@ -9,66 +9,95 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.security.MessageDigest
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Fetches [UpdateManifest] and downloads update APKs through [GitHubMirrors], respecting the user's
- * selected mirror first and automatically failing over across mirrors with HTTP Range resume and
- * speed watchdog (adapted from WindySha/Ditto `UpdateClient`).
+ * Finds the newest [UpdateManifest] by asking all of [GitHubMirrors], and downloads update APKs through them, failing over
+ * from one to the next with HTTP Range resume and speed watchdog (adapted from WindySha/Ditto `UpdateClient`).
  */
 class UpdateClient(
     private val mirrors: GitHubMirrors,
 ) {
-    /** Fetches the latest published [UpdateManifest], or null if no update release exists yet (404). */
-    fun latest(cancelled: () -> Boolean = { false }): UpdateManifest? {
-        val tried = mutableSetOf<String>()
-        var base: String? = mirrors.first(
-            UpdateManifest.LATEST_PATH,
-            expectBinary = false,
-            cancelled = cancelled,
-        )
-        var notFoundOnOfficial = false
-        var notFoundCount = 0
-        var failure: IOException? = null
+    /** What [base] said about the newest version after [ms] milliseconds: a [manifest], "there is none" ([missing]), or neither. */
+    private class Answer(val base: String, val ms: Long, val manifest: UpdateManifest?, val missing: Boolean, val problem: String?)
 
-        while (base != null && tried.size < MAX_MANIFEST_ATTEMPTS) {
-            if (cancelled()) throw IOException("cancelled")
-            tried += base
-            val host = GitHubMirrors.hostOf(base)
-            try {
-                val (status, text) = getText(GitHubMirrors.urlOf(base, UpdateManifest.LATEST_PATH), cancelled)
-                when (status) {
-                    HttpURLConnection.HTTP_OK -> {
-                        val parsed = UpdateManifest.parseOrNull(text)
-                        if (parsed != null) {
-                            Log.i(TAG, "Manifest v${parsed.versionName} (${parsed.versionCode}) from $host")
-                            return parsed
-                        }
-                        failure = IOException("$host served invalid ${UpdateManifest.FILE_NAME}")
-                    }
-                    HttpURLConnection.HTTP_NOT_FOUND -> {
-                        notFoundCount++
-                        if (base == mirrors.official) {
-                            notFoundOnOfficial = true
-                            break
-                        }
-                    }
-                    else -> failure = IOException("HTTP $status from $host")
+    /**
+     * The versions that the sources offer, the newest first, or an empty list if none is published (404).
+     *
+     * Some proxies keep an old `update.json` for up to a day, whatever the request says and with any query behind the address
+     * (measured with fastgit.cc). One of them alone cannot tell which version is the newest. So GitHub itself is asked first; if it
+     * has not answered after [HEAD_START_MS], all proxies are asked at the same time, and the highest version counts.
+     *
+     * A proxy can also offer a version that does not exist. That is why this returns the others, too: see [AppUpdater].
+     */
+    fun published(cancelled: () -> Boolean = { false }): List<UpdateManifest> {
+        val pool = Executors.newCachedThreadPool()
+        val over = AtomicBoolean(false)
+        val stop = { over.get() || cancelled() }
+        try {
+            val replies = ExecutorCompletionService<Answer>(pool)
+            val answers = mutableListOf<Answer>()
+            replies.submit { ask(mirrors.official, stop) }
+            var waiting = 1
+            var askedAll = false
+            var deadline = SystemClock.elapsedRealtime() + HEAD_START_MS
+            while (true) {
+                val left = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                val answer = if (waiting > 0) replies.poll(left, TimeUnit.MILLISECONDS)?.get() else null
+                if (cancelled()) throw IOException("cancelled")
+                if (answer != null) {
+                    waiting--
+                    answers += answer
+                    if (answer.base == mirrors.official && (answer.manifest != null || answer.missing)) break // the source itself
+                    // The slow ones get a little time after the first good answer, as that one may be an old one.
+                    if (answer.manifest != null) deadline = minOf(deadline, SystemClock.elapsedRealtime() + SETTLE_MS)
+                } else if (!askedAll) {
+                    askedAll = true
+                    for (base in mirrors.proxies) replies.submit { ask(base, stop) }
+                    waiting += mirrors.proxies.size
+                    deadline = SystemClock.elapsedRealtime() + GitHubMirrors.CHECK_TIMEOUT_MS
+                } else {
+                    break // all have answered, or the time is up
                 }
-            } catch (e: IOException) {
-                if (cancelled()) throw e
-                failure = IOException("$host: ${e.message ?: e.javaClass.simpleName}", e)
             }
-            Log.i(TAG, "No update manifest from $host (${failure?.message ?: "HTTP 404"})")
-            base = mirrors.next(
-                UpdateManifest.LATEST_PATH,
-                tried,
-                expectBinary = false,
-                cancelled = cancelled,
-            )
-        }
+            Log.i(TAG, "${UpdateManifest.FILE_NAME}: " + answers.joinToString { "${GitHubMirrors.hostOf(it.base)} ${it.manifest?.versionName ?: it.problem} ${it.ms}ms" })
 
-        if (notFoundOnOfficial || (notFoundCount > 0 && failure == null)) return null
-        throw failure ?: IOException("No update source answered")
+            val official = answers.find { it.base == mirrors.official }
+            if (official?.missing == true) return emptyList()
+            val offers = if (official?.manifest != null) listOf(official) else answers.filter { it.manifest != null }
+            if (offers.isEmpty()) {
+                if (answers.isNotEmpty() && answers.all { it.missing }) return emptyList()
+                throw IOException("No update source answered (${answers.joinToString { "${GitHubMirrors.hostOf(it.base)}: ${it.problem}" }})")
+            }
+            // Of two files for the same version, the one that more sources have comes first.
+            val versions = offers.groupBy { it.manifest!! }.entries
+                .sortedWith(compareByDescending<Map.Entry<UpdateManifest, List<Answer>>> { it.key.versionCode }.thenByDescending { it.value.size })
+            mirrors.remember(versions.first().value.minBy { it.ms }.base)
+            return versions.map { it.key }
+        } finally {
+            over.set(true)
+            pool.shutdownNow()
+        }
+    }
+
+    private fun ask(base: String, cancelled: () -> Boolean): Answer {
+        val start = SystemClock.elapsedRealtime()
+        fun answer(manifest: UpdateManifest? = null, missing: Boolean = false, problem: String? = null) =
+            Answer(base, SystemClock.elapsedRealtime() - start, manifest, missing, problem)
+        return try {
+            val (status, text) = getText(GitHubMirrors.urlOf(base, UpdateManifest.LATEST_PATH), cancelled)
+            when (status) {
+                HttpURLConnection.HTTP_OK ->
+                    UpdateManifest.parseOrNull(text)?.let { answer(manifest = it) } ?: answer(problem = "invalid file")
+                HttpURLConnection.HTTP_NOT_FOUND -> answer(missing = true, problem = "HTTP 404")
+                else -> answer(problem = "HTTP $status")
+            }
+        } catch (e: Exception) {
+            answer(problem = e.message ?: e.javaClass.simpleName)
+        }
     }
 
     /**
@@ -83,7 +112,7 @@ class UpdateClient(
     ) {
         val tried = mutableSetOf<String>()
         val slow = mutableListOf<String>()
-        var base = mirrors.first(update.apkPath, expectBinary = true, cancelled = cancelled)
+        var base = mirrors.first(update.apkPath, cancelled = cancelled)
         var patient = false
         var attempt = 0
 
@@ -113,7 +142,7 @@ class UpdateClient(
             if (attempt >= MAX_DOWNLOAD_ATTEMPTS) {
                 throw failure ?: IOException("Every update mirror was too slow")
             }
-            val next = mirrors.next(update.apkPath, tried, expectBinary = true, cancelled = cancelled)
+            val next = mirrors.next(update.apkPath, tried, cancelled = cancelled)
                 ?: slow.firstOrNull()?.also { patient = true }
             base = next ?: throw failure ?: IOException("No other update mirror works")
         }
@@ -211,9 +240,9 @@ class UpdateClient(
         val conn = mirrors.open(
             url,
             acceptHeader = "application/json, text/plain, */*",
-            connectTimeoutMs = 10_000,
-            readTimeoutMs = 15_000,
-            trackActive = true,
+            connectTimeoutMs = 5_000,
+            readTimeoutMs = 5_000,
+            trackActive = false,
             cancelled = cancelled,
         )
         try {
@@ -246,7 +275,8 @@ class UpdateClient(
         private const val TAG = "UpdateClient"
         private const val MIN_BYTES_PER_SECOND = 48L * 1024
         private const val SPEED_WINDOW_MS = 20_000L
-        private const val MAX_MANIFEST_ATTEMPTS = 8
+        private const val HEAD_START_MS = 1_500L
+        private const val SETTLE_MS = 5_000L
         private const val MAX_DOWNLOAD_ATTEMPTS = 10
         private const val BUFFER_BYTES = 64 * 1024
 

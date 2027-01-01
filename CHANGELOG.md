@@ -2,6 +2,12 @@
 
 Versions before 0.7.3 were never published; they are listed so that the numbers make sense.
 
+## Unreleased
+
+- **Updates are found sooner where GitHub cannot be reached**: the app asks all mirrors at the same time and takes the highest version. Before, the
+  fastest one decided alone, and one that keeps an old list for a day said "Up to date". A mirror that hangs or offers a version that does not exist no
+  longer holds the update up.
+
 ## 0.8.2
 
 - **Apps and games for Windows Phone 7 and 8 (`.xap`) can be installed**: those with a program of their own, such as Angry Birds, and those made with

@@ -35,7 +35,6 @@ class GitHubMirrors(context: Context, val repo: String) {
     fun first(
         probePath: String,
         maxAgeMs: Long = STALE_MS,
-        expectBinary: Boolean = true,
         cancelled: () -> Boolean = { false },
     ): String {
         val cachedUrl = prefs.getString(KEY_URL, null)
@@ -43,8 +42,8 @@ class GitHubMirrors(context: Context, val repo: String) {
         val valid = cachedUrl != null && isKnown(cachedUrl)
         val fresh = valid && (System.currentTimeMillis() - checkedAt) in 0 until maxAgeMs
         if (fresh) return cachedUrl!!
-        val chosen = choose(probePath, avoid = emptySet(), expectBinary = expectBinary, cancelled = cancelled)
-        if (chosen != null) save(chosen)
+        val chosen = choose(probePath, avoid = emptySet(), cancelled = cancelled)
+        if (chosen != null) remember(chosen)
         return chosen ?: cachedUrl?.takeIf { valid } ?: official
     }
 
@@ -52,15 +51,15 @@ class GitHubMirrors(context: Context, val repo: String) {
     fun next(
         probePath: String,
         tried: Set<String>,
-        expectBinary: Boolean = true,
         cancelled: () -> Boolean = { false },
     ): String? {
-        val chosen = choose(probePath, avoid = tried, expectBinary = expectBinary, cancelled = cancelled) ?: return null
-        save(chosen)
+        val chosen = choose(probePath, avoid = tried, cancelled = cancelled) ?: return null
+        remember(chosen)
         return chosen
     }
 
-    private fun save(base: String) {
+    /** Makes [base] the one that [first] returns for the next hour. */
+    fun remember(base: String) {
         prefs.edit().putString(KEY_URL, base).putLong(KEY_CHECKED_AT, System.currentTimeMillis()).apply()
     }
 
@@ -73,13 +72,12 @@ class GitHubMirrors(context: Context, val repo: String) {
     private fun choose(
         probePath: String,
         avoid: Set<String>,
-        expectBinary: Boolean,
         cancelled: () -> Boolean,
     ): String? {
         val pool = Executors.newCachedThreadPool()
         try {
             val officialFuture = if (official !in avoid) {
-                pool.submit(Callable { probe(official, probePath, expectBinary, cancelled) })
+                pool.submit(Callable { probe(official, probePath, cancelled) })
             } else {
                 null
             }
@@ -105,7 +103,7 @@ class GitHubMirrors(context: Context, val repo: String) {
 
             val candidates = proxies.filter { it !in avoid }
             val proxyFutures = candidates.map { base ->
-                base to pool.submit(Callable { probe(base, probePath, expectBinary, cancelled) })
+                base to pool.submit(Callable { probe(base, probePath, cancelled) })
             }
 
             val deadline = SystemClock.elapsedRealtime() + CHECK_TIMEOUT_MS
@@ -136,7 +134,6 @@ class GitHubMirrors(context: Context, val repo: String) {
     private fun probe(
         base: String,
         probePath: String,
-        expectBinary: Boolean,
         cancelled: () -> Boolean,
     ): ProbeResult {
         if (cancelled()) return ProbeResult.Failed
@@ -145,8 +142,7 @@ class GitHubMirrors(context: Context, val repo: String) {
         return try {
             conn = open(
                 urlOf(base, probePath),
-                rangeHeader = if (expectBinary) "bytes=0-63" else null,
-                acceptHeader = if (expectBinary) "application/octet-stream" else "application/json, text/plain, */*",
+                rangeHeader = "bytes=0-63",
                 connectTimeoutMs = 5_000,
                 readTimeoutMs = 5_000,
                 trackActive = false,
@@ -156,20 +152,10 @@ class GitHubMirrors(context: Context, val repo: String) {
             val contentType = conn.contentType.orEmpty()
             when {
                 code == HttpURLConnection.HTTP_NOT_FOUND && base == official -> ProbeResult.NotFound
-                expectBinary && (code == HttpURLConnection.HTTP_PARTIAL || code == HttpURLConnection.HTTP_OK) &&
+                (code == HttpURLConnection.HTTP_PARTIAL || code == HttpURLConnection.HTTP_OK) &&
                     !contentType.startsWith("text/", ignoreCase = true) -> {
                     conn.inputStream.use { it.read(ByteArray(64)) }
                     ProbeResult.Ok(SystemClock.elapsedRealtime() - start)
-                }
-                !expectBinary && code == HttpURLConnection.HTTP_OK &&
-                    !contentType.startsWith("text/html", ignoreCase = true) -> {
-                    val sample = conn.inputStream.use { input ->
-                        val buf = ByteArray(256)
-                        val n = input.read(buf)
-                        if (n > 0) String(buf, 0, n, Charsets.UTF_8).trimStart() else ""
-                    }
-                    if (sample.startsWith("{")) ProbeResult.Ok(SystemClock.elapsedRealtime() - start)
-                    else ProbeResult.Failed
                 }
                 else -> ProbeResult.Failed
             }
