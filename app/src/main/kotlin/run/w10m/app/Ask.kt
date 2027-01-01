@@ -166,7 +166,7 @@ private fun presentAskDialog(dialog: Dialog, activity: Activity, look: Look, box
     dialog.setContentView(FrameLayout(activity).apply {
         if (dismissOutside) setOnClickListener { dialog.cancel() }
         setOnApplyWindowInsetsListener { v, insets ->
-            v.setPadding(0, maxOf(Bars.above(insets), Bars.camera(insets)), 0, maxOf(Bars.below(insets), Bars.keyboard(insets)))
+            v.setPadding(0, maxOf(Bars.above(insets), Bars.camera(insets)), 0, maxOf(Bars.below(v, insets), Bars.keyboard(v, insets)))
             insets
         }
         addView(box, FrameLayout.LayoutParams(look.wide, WRAP_CONTENT, Gravity.CENTER)) // as wide as Windows' screen

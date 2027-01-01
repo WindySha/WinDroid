@@ -73,8 +73,8 @@ class MainActivity : Activity() {
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(viewport, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            setOnApplyWindowInsetsListener { _, insets ->
-                bars = Bars.top(insets)
+            setOnApplyWindowInsetsListener { v, insets ->
+                bars = Bars.top(v, insets)
                 placeMenu()
                 insets
             }

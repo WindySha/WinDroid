@@ -26,7 +26,7 @@ class Guide(private val activity: Activity, private val look: Look, private val 
         addView(page)
         // It ends above Android's keys: a link under them could not be tapped.
         setOnApplyWindowInsetsListener { v, insets ->
-            v.setPadding(0, 0, 0, Bars.below(insets))
+            v.setPadding(0, 0, 0, Bars.below(v, insets))
             insets
         }
     }

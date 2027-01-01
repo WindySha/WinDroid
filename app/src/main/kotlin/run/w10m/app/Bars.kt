@@ -1,5 +1,6 @@
 package run.w10m.app
 
+import android.annotation.TargetApi
 import android.app.Activity
 import android.content.Context
 import android.graphics.Point
@@ -19,22 +20,29 @@ import android.view.WindowManager
 object Bars {
     private const val GONE = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
 
+    /** The bars' places, whether they are to be seen or not. Before Android 11 the window keeps them from its views, and only the root tells. */
+    private fun places(view: View): WindowInsets? = view.rootWindowInsets
+
     /** The place that the bar and the camera take of the screen at its top, whether the bar is to be seen or not. */
-    fun top(insets: WindowInsets): Int =
-        if (Build.VERSION.SDK_INT >= 30) insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
-        else maxOf(insets.stableInsetTop, camera(insets))
+    fun top(view: View, insets: WindowInsets): Int =
+        if (Build.VERSION.SDK_INT >= 30) place(insets)
+        else maxOf(places(view)?.stableInsetTop ?: 0, camera(insets))
+
+    @TargetApi(30)
+    private fun place(insets: WindowInsets): Int =
+        insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
 
     /** What the bars take at the top, and [below] at the bottom, as long as they are to be seen. */
     fun above(insets: WindowInsets): Int =
         if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.systemBars()).top else insets.systemWindowInsetTop
 
-    fun below(insets: WindowInsets): Int =
-        if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.systemBars()).bottom else minOf(insets.systemWindowInsetBottom, insets.stableInsetBottom)
+    fun below(view: View, insets: WindowInsets): Int =
+        if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.systemBars()).bottom else minOf(insets.systemWindowInsetBottom, places(view)?.stableInsetBottom ?: 0)
 
     /** How high the keyboard is; the bar below it is a part of that. Before Android 11 only a window that gives way to it hears this: [under]. */
-    fun keyboard(insets: WindowInsets): Int =
+    fun keyboard(view: View, insets: WindowInsets): Int =
         if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.ime()).bottom
-        else insets.systemWindowInsetBottom.let { if (it > insets.stableInsetBottom) it else 0 }
+        else insets.systemWindowInsetBottom.let { if (it > (places(view)?.stableInsetBottom ?: 0)) it else 0 }
 
     fun camera(insets: WindowInsets): Int = if (Build.VERSION.SDK_INT >= 28) insets.displayCutout?.safeInsetTop ?: 0 else 0
 
@@ -43,7 +51,7 @@ object Bars {
     /** The whole screen, and what [top] says of it, without a window. */
     fun screen(context: Context): Whole {
         val windows = context.getSystemService(WindowManager::class.java)
-        if (Build.VERSION.SDK_INT >= 30) return windows.maximumWindowMetrics.run { Whole(bounds.width(), bounds.height(), top(windowInsets)) }
+        if (Build.VERSION.SDK_INT >= 30) return windows.maximumWindowMetrics.run { Whole(bounds.width(), bounds.height(), place(windowInsets)) }
         val display = windows.defaultDisplay
         val size = Point().also(display::getRealSize)
         // Android makes its bar as high as the camera is; only Android 10 and later say how high that is.
@@ -78,8 +86,18 @@ object Bars {
         if (Build.VERSION.SDK_INT >= 30) window.insetsController?.apply {
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (yes) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars())
-        } else flags(window, GONE, yes)
+        } else {
+            val view = window.decorView
+            // These Androids forget at the home key what a window has hidden: it says so again when it is back in front.
+            if (view.getTag(R.id.bars_hidden) == null) view.viewTreeObserver.addOnWindowFocusChangeListener { front ->
+                if (front && hidden(window)) flags(window, GONE, true)
+            }
+            view.setTag(R.id.bars_hidden, yes)
+            flags(window, GONE, yes)
+        }
     }
+
+    private fun hidden(window: Window) = window.decorView.getTag(R.id.bars_hidden) == true
 
     /** A [dialog]'s window: the bars that the page below it has hidden stay hidden. */
     fun hideAs(page: Window, dialog: Window) {
@@ -87,7 +105,7 @@ object Bars {
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             val now = page.decorView.rootWindowInsets ?: return@apply
             for (bar in listOf(WindowInsets.Type.statusBars(), WindowInsets.Type.navigationBars())) if (!now.isVisible(bar)) hide(bar)
-        } else flags(dialog, page.decorView.systemUiVisibility and GONE, true)
+        } else if (hidden(page)) hide(dialog)
     }
 
     private fun flags(window: Window, which: Int, on: Boolean) {

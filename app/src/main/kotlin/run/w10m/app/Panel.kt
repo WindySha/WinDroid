@@ -102,8 +102,8 @@ class Panel(private val activity: Activity, private val look: Look, private val 
             addView(fourth, look.own(8))
         }
         addView(body)
-        setOnApplyWindowInsetsListener { _, insets ->
-            val bottom = Bars.below(insets)
+        setOnApplyWindowInsetsListener { v, insets ->
+            val bottom = Bars.below(v, insets)
             body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, look.epx(24) + bottom)
             insets
         }

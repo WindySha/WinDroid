@@ -92,12 +92,12 @@ class Stage(private val activity: Activity, private val look: Look, private val 
         foot.isClickable = true
         put(if (away) 1f else 0f)
 
-        setOnApplyWindowInsetsListener { _, insets ->
+        setOnApplyWindowInsetsListener { v, insets ->
             val part = activity.isInMultiWindowMode // Android's bars stay then
-            val top = if (part) Bars.above(insets) else if (look.shape.belowBars) Bars.top(insets) else 0
-            val bottom = if (part) Bars.below(insets) else 0
+            val top = if (part) Bars.above(insets) else if (look.shape.belowBars) Bars.top(v, insets) else 0
+            val bottom = if (part) Bars.below(v, insets) else 0
             if (paddingTop != top || paddingBottom != bottom) setPadding(0, top, 0, bottom)
-            keyboard = Bars.keyboard(insets)
+            keyboard = Bars.keyboard(v, insets)
             fit()
             insets
         }
