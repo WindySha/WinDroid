@@ -4,8 +4,9 @@ Versions before 0.7.3 were never published; they are listed so that the numbers 
 
 ## Not released yet
 
-- **Android 8.1 to 11**: the app no longer asks for Android 12. It has not been run on these versions yet. They have the software adapter only, and
-  a released APK needs Android 9 because of its signature.
+- **Android 9 to 11, and 8.1 with an APK of your own build**: the app no longer asks for Android 12. Tried in virtual machines with all four versions, not
+  on a phone yet. They have the software adapter only; a released APK needs Android 9 because of its signature.
+- The picture no longer stays black with graphics drivers that draw nothing without a buffer of corners (SwiftShader 4.1).
 
 ## 0.8.1
 
