@@ -1194,7 +1194,7 @@ The app tells the kernel with five kinds of lines, over the same channel as touc
 | `N <kind> <metered 0/1> <validated 0/1> <interface name or -> <sequence number>` | The kind `none` means no network; any difference from the previous line means that the addresses may have changed |
 | `Z <place>` | Android's time zone, such as `Europe/Berlin`; sent once more when the clock is changed |
 | `W <on 0/1> {<in use> <security> <dBm> <MHz> <name, hexadecimal>}…` | The Wi-Fi networks around, the one in use first. The names are not written to the log |
-| `C <cards> {<in service> <roaming> <bars 0–5> <radio> <MCC and MNC or -> <name, hexadecimal, or ->}…` | The SIM cards, see below. The operator is not written to the log |
+| `P <cards> {<in service> <roaming> <bars 0–5> <radio> <MCC and MNC or -> <name, hexadecimal, or ->}…` | The SIM cards, see below. The operator is not written to the log |
 
 One more line is a command: **`X`** (the single letter) makes Windows shut down in an orderly way without asking the user. The
 kernel runs Microsoft's own `shutdown.exe /s /f /t 0` as SYSTEM: apps and services are all notified, each has its time, and the
