@@ -5,7 +5,7 @@
 //   descriptor 0: a socket to the kernel of that process; the end of it is the end of us
 //   descriptor 1: the shared memory with the ring (common/protocol.hpp)
 //
-// `pntgpu --probe` only finds out whether the driver has what this takes, and draws a little to be sure. It prints
+// `pntgpu --probe` tests the strict feature set; `--probe-start` tests the same exemptions as StartHost. It prints
 // what it is, and in the end "ok" or "no" and the reason; a driver that crashes ends it before that.
 #include <linux/futex.h>
 #include <pthread.h>
@@ -201,9 +201,9 @@ void init_device() {
     need(f.features.geometryShader, "geometry shaders", LacksGeometry);
     need(f.features.tessellationShader, "tessellation");
     need(f.features.independentBlend && f.features.dualSrcBlend, "blending of its kinds");
-    need(f.features.multiViewport, "several viewports");
+    need(f.features.multiViewport, "several viewports", LacksViewports);
     need(f.features.imageCubeArray, "arrays of cubes");
-    need(f.features.fillModeNonSolid, "wire frames");
+    need(f.features.fillModeNonSolid, "wire frames", LacksWireframe);
     need(f.features.depthClamp && f.features.depthBiasClamp, "depth clamping");
     need(f.features.fragmentStoresAndAtomics, "unordered access in pixel shaders");
     need(f.features.shaderClipDistance && f.features.shaderCullDistance, "clip distances", LacksClips);
@@ -247,6 +247,23 @@ void init_device() {
         proc(p_draw_xfb, "vkCmdDrawIndirectByteCountEXT");
     }
 
+    // Only an explicitly exempt process can use the compatibility path. Keep the stricter check for other programs:
+    // decoded blocks cannot be read back in this driver yet.
+    auto missing_texture = [&](std::initializer_list<VkFormat> formats) {
+        for (VkFormat format : formats) {
+            VkFormatProperties p{};
+            vkGetPhysicalDeviceFormatProperties(g_physical, format, &p);
+            constexpr auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+            if ((p.optimalTilingFeatures & required) != required) return true;
+        }
+        return false;
+    };
+    if (g_header->exempt) {
+        g_decode_bc = missing_texture({VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK,
+                                      VK_FORMAT_BC2_SRGB_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK});
+        g_decode_rgtc = missing_texture({VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC4_SNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC5_SNORM_BLOCK});
+        if (g_decode_bc || g_decode_rgtc) log("[gpu] unpacks%s%s itself", g_decode_bc ? " BC1-3" : "", g_decode_rgtc ? " BC4-5" : "");
+    }
     VkFormatProperties bc7;
     vkGetPhysicalDeviceFormatProperties(g_physical, VK_FORMAT_BC7_UNORM_BLOCK, &bc7);
     g_decode_bptc = !(bc7.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
@@ -267,7 +284,7 @@ void init_device() {
         if (p.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) r |= Vertex;
         if (x.block > 1) r &= Sampled | Filtered;
         g_header->formats[i] = r;
-        if (x.block > 1 && !(r & Sampled)) need(false, ("block format " + std::to_string(i)).c_str());
+        if (x.block > 1 && (!(r & Sampled) || (x.decode && x.decode < 6 && !(r & Filtered)))) need(false, ("block format " + std::to_string(i)).c_str());
     }
     if (!g_lacks.empty()) log("[gpu] for Direct3D 11.0 the phone's GPU lacks: %s", g_lacks.c_str());
     auto s = g_props.limits.framebufferColorSampleCounts & g_props.limits.framebufferDepthSampleCounts;
@@ -838,6 +855,7 @@ Variant* variant(Shader& s, dxbc::Key& key) {
     if (s.stage == dxbc::Stage::Compute) uses("compute shaders");
     if (!s.so.empty()) uses("stream output");
     if (v->info.clips) uses("clip distances");
+    if (v->info.viewport_index && (g_header->lacks & LacksViewports)) die("the shader needs viewport indices, which this GPU lacks");
     for (auto& x : v->info.slots) if (x.binding >= dxbc::kUavs) uses("unordered access");
     VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, spirv.size() * 4, spirv.data()};
     VK(vkCreateShaderModule(g_dev, &mi, nullptr, &v->module));
@@ -1020,6 +1038,7 @@ VkPrimitiveTopology topology_of(u32 t) {
 }
 
 Pipeline make_pipeline(const PipelineKey& k) {
+    if (k.fill == 2 && (g_header->lacks & LacksWireframe)) die("the program needs wire frames, which this GPU lacks");
     Pipeline p;
     VkDescriptorSetLayout sets[5];
     static constexpr u8 kOrder[5] = {1, 0, 2, 3, 4};  // set -> stage
@@ -1672,6 +1691,7 @@ void set_state() {
     VkViewport v[16];
     VkRect2D r[16];
     u32 n = std::clamp(x.viewports.count, 1u, 16u);
+    if (n > 1 && (g_header->lacks & LacksViewports)) die("the program needs several viewports, which this GPU lacks");
     auto* raster = g_rasters.get(x.raster);
     for (u32 i = 0; i < n; ++i) {
         auto* f = x.viewports.v[i];  // x, y, width, height, near, far; y grows the other way
@@ -1898,7 +1918,8 @@ std::pair<VkBuffer, void*> scratch(u64 size) {
 }
 
 void upload_decoded(const TransferCmd& k, const Image& im) {
-    u32 texel = im.format.decode == 7 ? 4 : 8, bw = (k.w + 3) / 4, bh = (k.h + 3) / 4, row = bw * 4 * texel;
+    u32 which = im.format.decode;
+    u32 texel = which == 6 ? 8 : which == 4 ? 1 : which == 5 ? 2 : 4, bw = (k.w + 3) / 4, bh = (k.h + 3) / 4, row = bw * 4 * texel;
     auto [buffer, p] = scratch(u64(row) * bh * 4 * k.d);
     auto* to = static_cast<u8*>(p);
     std::vector<u8> line(k.row_pitch);
@@ -1908,10 +1929,21 @@ void upload_decoded(const TransferCmd& k, const Image& im) {
             for (u32 x = 0; x < bw; ++x) {
                 u8 a[16][4];
                 u16 h[16][4];
-                if (texel == 4) bptc::decode_bc7(&line[x * 16], a);
-                else bptc::decode_bc6h(&line[x * 16], im.is.format == 96, h);
+                auto* unpacked = reinterpret_cast<u8*>(&a);
+                const auto* from = &line[x * im.format.bytes];
+                switch (which) {
+                case 4: bptc::decode_bc4(from, im.is.format == 81, unpacked, 1); break;
+                case 5:
+                    bptc::decode_bc4(from, im.is.format == 84, unpacked, 2);
+                    bptc::decode_bc4(from + 8, im.is.format == 84, unpacked + 1, 2);
+                    break;
+                case 6: bptc::decode_bc6h(from, im.is.format == 96, h); break;
+                case 7: bptc::decode_bc7(from, a); break;
+                default: bptc::decode_bc123(from, int(which), a); break;
+                }
+                const auto* pixels = which == 6 ? reinterpret_cast<const u8*>(&h) : unpacked;
                 for (u32 i = 0; i < 4; ++i)
-                    memcpy(to + (u64(z) * bh * 4 + y * 4 + i) * row + x * 4 * texel, texel == 4 ? static_cast<void*>(a[i * 4]) : h[i * 4], 4 * texel);
+                    memcpy(to + (u64(z) * bh * 4 + y * 4 + i) * row + x * 4 * texel, pixels + i * 4 * texel, 4 * texel);
             }
         }
     VkBufferImageCopy r{};
@@ -2307,6 +2339,7 @@ void run(const Command* c) {
         outside();
         if (im->format.decode) {
             if (up) upload_decoded(k, *im), g_dirty = true;
+            else if (im->format.decode < 6) die("reading back unpacked BC1-5 is not implemented", int(im->is.format));
             else log("[gpu] reading back format %u is not implemented", im->is.format);
             break;
         }
@@ -2356,6 +2389,8 @@ void run(const Command* c) {
         auto& k = as<CopyImageCmd>(c);
         Image *to = g_images.get(k.to), *from = g_images.get(k.from);
         if (!to || !from) break;
+        if ((to->format.decode && to->format.decode < 6) || (from->format.decode && from->format.decode < 6))
+            if (to->format.decode != from->format.decode) die("copying between unpacked BC1-5 and a different kind is not implemented");
         outside();
         VkImageCopy r{{from->aspects(), k.from_mip, k.from_layer, 1}, {int(k.fx), int(k.fy), int(k.fz)}, {to->aspects(), k.to_mip, k.to_layer, 1}, {int(k.x), int(k.y), int(k.z)}, {k.w, k.h, k.d}};
         auto meet = [](u32 a, u32 b, u32 n) { return a < b + n && b < a + n; };
@@ -2785,9 +2820,10 @@ void self_test() {
     if (!too_much.empty() && !(lacks && !strcmp(lacks, "ok"))) die(("the GPU lacks " + too_much).c_str());
 }
 
-[[noreturn]] void probe() {
+[[noreturn]] void probe(bool start_only) {
     static Header own;  // nobody else looks at it
     g_header = &own;
+    own.exempt = start_only;
     self_test();
     printf("ok\n");
     fflush(stdout);
@@ -2798,9 +2834,9 @@ void self_test() {
 
 int main(int argc, char** argv) {
     prctl(PR_SET_NAME, "pntgpu");
-    if (argc > 1 && !strcmp(argv[1], "--probe")) {
+    if (argc > 1 && (!strcmp(argv[1], "--probe") || !strcmp(argv[1], "--probe-start"))) {
         g_probe = true;
-        probe();
+        probe(!strcmp(argv[1], "--probe-start"));
     }
     signal(SIGPIPE, SIG_IGN);
     g_verbose = getenv("POCKETNT_GPU_LOG") != nullptr;

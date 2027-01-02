@@ -1018,3 +1018,21 @@ five rounds after that. The cause is not known; section 13.19 has the same of ol
 
 **Still so:** deleting some 40 photos at once in File Explorer made Windows stand still for about a minute on the Pixel, with three
 processes busy and the clock going on. Not compared with WARP or an older version.
+
+### 13.21 Mali compatibility experiment (2027-01-01)
+
+A Mali-G715 MC7 device with Android 18 Canary lacked native BC1-5 sampling,
+several viewports, wire frames and clip distances. The earlier strict
+capability test rejected it. For Start and the explicit all-apps mode, unpack
+BC1-5 to ordinary texels and permit only the guarded capability exceptions.
+Actual use of unsupported shaders, viewport indices/count, line fill or
+decoded BC1-5 readback still fails; no Vulkan capabilities are claimed to
+exist when they do not. A device with additional missing capabilities is
+still rejected. Keep the default and the original session fallback unchanged.
+
+[measured] On a separate 0.8.1 test APK, the device's log reported Start,
+64-bit dwm.exe and 32-bit Gecko.exe drawn by GPU Mali-G715 MC7. GPU memory
+was copied rather than exported. A BC1-5 decoder/format host regression test
+passed with ASan/UBSan (leak checking disabled in the test environment).
+This is not proof of complete D3D11 feature support, every app's correctness,
+or testing of other Mali models.

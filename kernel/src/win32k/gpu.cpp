@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <linux/futex.h>
 #include <linux/memfd.h>
+#include <strings.h>
 #include <poll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -28,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "../boot.hpp"
 #include "../log.hpp"
 #include "../spawn.hpp"
 #include "../vm.hpp"
@@ -119,7 +121,15 @@ std::shared_ptr<Link> start(std::string& why) {
                                                 wow::active() ? wow::kZeroBits : 0)) &&
         socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) == 0) {
         l->header = reinterpret_cast<Header*>(l->base);
-        l->header->exempt = is_start();
+        // The all-apps switch opts into the same guarded compatibility path as Start.
+        // The backend and UMD still reject actual use of unsupported features.
+        const char* mode = std::getenv("POCKETNT_GPU");
+        const bool apps_compat = windows_mobile() && mode && !strcasecmp(mode, "apps");
+        l->header->exempt = is_start() || apps_compat;
+        if (apps_compat) {
+            const auto app = narrow(process().image_path.substr(process().image_path.find_last_of(u'\\') + 1));
+            logf("[gpu] %s: experimental apps/DWM compatibility", app.c_str());
+        }
         if (session().verified.load(std::memory_order_acquire)) {
             l->header->skip_self_test = 1;
             l->header->use_copy = session().use_copy.load(std::memory_order_acquire) ? 1 : 0;

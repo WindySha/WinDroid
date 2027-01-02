@@ -710,6 +710,7 @@ private:
                     one(builtin_uint(BLayer));
                     break;
                 case N_VIEWPORT:
+                    info_.viewport_index = true;
                     m_.cap(57);  // MultiViewport
                     one(builtin_uint(BViewportIndex));
                     break;
@@ -776,6 +777,7 @@ private:
                 case N_POSITION: m_.put(OpStore, {builtin(BPosition, Output, m_.f32(4)), whole()}); break;
                 case N_LAYER:
                 case N_VIEWPORT: {
+                    if (s.name == N_VIEWPORT) info_.viewport_index = true;
                     if (stage_ != Stage::Geometry) {
                         m_.ext("SPV_EXT_shader_viewport_index_layer");
                         m_.cap(5254);

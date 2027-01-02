@@ -32,7 +32,7 @@ struct Header {
     u64 timestamp_frequency;
     u8 formats[192];         // Features of each DXGI format
     // From the kernel, before the Vulkan process starts:
-    u32 exempt;              // the program is known to do without what Lack names
+    u32 exempt;              // allow guarded use without the features that Lack names
     u32 fail_shader;         // for tests: the shader with this number counts as one that the GPU lacks something for
     // From the Vulkan process:
     u32 lacks;               // Lack bits
@@ -44,7 +44,7 @@ struct Header {
 };
 // Direct3D 11.0 has these and some phones' GPUs do not. A program that is exempt gets the driver all the same; when it
 // makes a shader (or a query) that needs one of them, that fails, and WARP takes over for the rest of the session.
-enum Lack : u32 { LacksGeometry = 1, LacksStreamOut = 2, LacksClips = 4, FailsForTest = 8 };
+enum Lack : u32 { LacksGeometry = 1, LacksStreamOut = 2, LacksClips = 4, FailsForTest = 8, LacksViewports = 16, LacksWireframe = 32 };
 enum Features : u8 { Sampled = 1, Target = 2, Blendable = 4, Depth = 8, Vertex = 16, Storage = 32, Decoded = 64, Filtered = 128 };
 
 // D3DKMTEscape on the GPU adapter: driver-private data for the kernel.

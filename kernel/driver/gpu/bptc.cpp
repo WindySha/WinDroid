@@ -202,4 +202,46 @@ void decode_bc6h(const uint8_t block[16], bool is_signed, uint16_t out[16][4]) {
     }
 }
 
+// Scalar BC1-5 decoders adapted from PocketNT (GPL-3.0), commit
+// 9ae0a427eaf814fcd2b3828a4a61cef3e8c772fa, driver/gpu/bptc.cpp.
+void decode_bc123(const uint8_t* block, int which, uint8_t out[16][4]) {
+    const uint8_t* colors = which == 1 ? block : block + 8;
+    const int e[2] = {colors[0] | (colors[1] << 8), colors[2] | (colors[3] << 8)};
+    uint8_t p[4][4];
+    for (int i = 0; i < 2; ++i) {
+        const int r = e[i] >> 11, g = (e[i] >> 5) & 63, b = e[i] & 31;
+        p[i][0] = uint8_t((r << 3) | (r >> 2));
+        p[i][1] = uint8_t((g << 2) | (g >> 4));
+        p[i][2] = uint8_t((b << 3) | (b >> 2));
+        p[i][3] = 255;
+    }
+    const bool four = which != 1 || e[0] > e[1];
+    for (int c = 0; c < 3; ++c) {
+        const int a = p[0][c], b = p[1][c];
+        p[2][c] = uint8_t(four ? (2 * a + b + 1) / 3 : (a + b) / 2);
+        p[3][c] = uint8_t(four ? (a + 2 * b + 1) / 3 : 0);
+    }
+    p[2][3] = 255;
+    p[3][3] = four ? 255 : 0;
+    for (int t = 0; t < 16; ++t) std::memcpy(out[t], p[(colors[4 + t / 4] >> ((t % 4) * 2)) & 3], 4);
+    if (which == 2)
+        for (int t = 0; t < 16; ++t) out[t][3] = uint8_t(((block[t / 2] >> ((t % 2) * 4)) & 15) * 17);
+    if (which == 3) decode_bc4(block, false, reinterpret_cast<uint8_t*>(out) + 3, 4);
+}
+
+void decode_bc4(const uint8_t block[8], bool is_signed, uint8_t* out, int step) {
+    int v[8] = {block[0], block[1]};
+    if (is_signed)
+        for (int i = 0; i < 2; ++i) v[i] = v[i] == 0x80 ? -127 : int8_t(v[i]);
+    const int n = v[0] > v[1] ? 7 : 5;
+    for (int i = 1; i < n; ++i) {
+        const int s = (n - i) * v[0] + i * v[1];
+        v[i + 1] = (s + (s < 0 ? -n : n) / 2) / n;
+    }
+    if (n == 5) v[6] = is_signed ? -127 : 0, v[7] = is_signed ? 127 : 255;
+    uint64_t bits = 0;
+    for (int i = 0; i < 6; ++i) bits |= uint64_t(block[i + 2]) << (8 * i);
+    for (int t = 0; t < 16; ++t) out[t * step] = uint8_t(v[(bits >> (3 * t)) & 7]);
+}
+
 }  // namespace bptc
