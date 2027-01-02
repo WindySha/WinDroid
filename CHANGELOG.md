@@ -2,11 +2,13 @@
 
 Versions before 0.7.3 were never published; they are listed so that the numbers make sense.
 
-## Unreleased
+## 0.8.3
 
+- **Windows finds the cameras again**: in 0.8.2 Camera, Camera+ and every other app said that there is no camera.
 - **Updates are found sooner where GitHub cannot be reached**: the app asks all mirrors at the same time and takes the highest version. Before, the
   fastest one decided alone, and one that keeps an old list for a day said "Up to date". A mirror that hangs or offers a version that does not exist no
   longer holds the update up.
+- **WinDroid speaks Russian**: its own pages, when Android is set to Russian. Windows itself stays as it is.
 
 ## 0.8.2
 
