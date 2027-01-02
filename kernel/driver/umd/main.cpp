@@ -878,8 +878,8 @@ struct RasterArgs1 : RasterArgs { UINT samples; };
 template <typename T>
 void create_raster(Handle h, const T* a, Handle to, Handle) {
     Use u(h);
-    static_cast<Numbered*>(to.p)->id = 0;
-    if (a->fill == 2 && u.c.refuses(LacksWireframe, false)) return void(u.d.removed());
+    // Creating a raster state does not mean a draw will use it. The backend
+    // rejects wireframe only when preparing a real graphics pipeline.
     u32 id = static_cast<Numbered*>(to.p)->id = u.c.new_id(Rasters);
     auto& k = u.add<RasterCmd>(Op::CreateRaster);
     k.id = id, k.samples = 0;
@@ -907,7 +907,7 @@ void send_shader(Use& u, u32 id, const UINT* code, const StreamEntry* so, u32 n,
 }
 // What a shader needs that not every phone's GPU has (Lack). The code: version and kind, length, then instructions.
 u32 needs_of(const UINT* code) {
-    enum { CustomData = 53, FirstSystemInput = 96, LastOutput = 103, ClipDistance = 2, CullDistance = 3, ViewportIndex = 5, Geometry = 2 };
+    enum { CustomData = 53, FirstSystemInput = 96, LastOutput = 103, ClipDistance = 2, CullDistance = 3, Geometry = 2 };
     u32 needs = code[0] >> 16 == Geometry ? gpu::LacksGeometry : 0;
     for (u32 at = 2, n; at < code[1]; at += n) {
         const u32 op = code[at] & 0x7FF;
@@ -917,7 +917,6 @@ u32 needs_of(const UINT* code) {
         if (op >= FirstSystemInput && op <= LastOutput && op != 98 && op != 101 && n > 2) {
             const u32 name = code[at + n - 1];
             if (name == ClipDistance || name == CullDistance) needs |= gpu::LacksClips;
-            if (name == ViewportIndex) needs |= gpu::LacksViewports;
         }
     }
     return needs;
@@ -1019,7 +1018,7 @@ void set_index_buffer(Handle h, Handle o, UINT format, UINT offset) {
 }
 void set_viewports(Handle h, UINT n, UINT, const float (*v)[6]) {
     Use u(h);
-    if (n > 1 && u.c.refuses(LacksViewports, false)) return void(u.d.removed());
+    // A runtime may set and replace viewports without drawing. Refuse only in set_state() on the backend.
     auto& k = u.add<ViewportsCmd>(Op::Viewports);
     k.count = min_u(n, 16);
     memcpy(k.v, v, k.count * sizeof k.v[0]);

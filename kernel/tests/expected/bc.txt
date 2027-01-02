@@ -5,6 +5,7 @@ drawn by WARP
   BC3: uploaded, copied and updated
   BC4: uploaded, copied and updated
   BC5: uploaded, copied and updated
+  unused wireframe and multiple viewports: OK
 [exit 0]
 --- gpu.exe, the GPU is for: gpu.exe
 drawn by the GPU
@@ -13,6 +14,7 @@ drawn by the GPU
   BC3: uploaded, copied and updated
   BC4: uploaded, copied and updated
   BC5: uploaded, copied and updated
+  unused wireframe and multiple viewports: OK
 [exit 0]
 --- gpu32.exe, the GPU is for: 0
 drawn by WARP
@@ -21,6 +23,7 @@ drawn by WARP
   BC3: uploaded, copied and updated
   BC4: uploaded, copied and updated
   BC5: uploaded, copied and updated
+  unused wireframe and multiple viewports: OK
 [exit 0]
 --- gpu32.exe, the GPU is for: gpu32.exe
 drawn by the GPU
@@ -29,4 +32,5 @@ drawn by the GPU
   BC3: uploaded, copied and updated
   BC4: uploaded, copied and updated
   BC5: uploaded, copied and updated
+  unused wireframe and multiple viewports: OK
 [exit 0]

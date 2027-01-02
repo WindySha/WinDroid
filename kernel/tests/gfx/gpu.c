@@ -184,6 +184,19 @@ static void bc_picture(void* src, void* into, void* to, void* ps, int kind, int 
     HRESULT_OF(seen, 2, (void*));
 }
 static void compressed(void) {
+    // D3D runtimes create more raster states than they use. Merely creating
+    // and binding then replacing wireframe/multiple viewport state must not
+    // remove a device; the following real draws use only solid and one viewport.
+    struct { u32 fill, cull, ccw; i32 bias; float bias_clamp, slope; u32 clip, scissor, multisample, line_aa; }
+        wire = {2, 3, 0, 0, 0, 0, 1, 0, 0, 0};
+    void* raster = 0;
+    check("cannot create unused wireframe state", HRESULT_OF(d, 22, (void*, const void*, void**), &wire, &raster));
+    VOID_OF(c, 43, (void*, void*), raster);
+    VOID_OF(c, 43, (void*, void*), 0);
+    Viewport viewports[2] = {{0, 0, 8, 8, 0, 1}, {0, 0, 4, 4, 0, 1}};
+    VOID_OF(c, 44, (void*, u32, const Viewport*), 2, viewports);
+    VOID_OF(c, 44, (void*, u32, const Viewport*), 1, viewports);
+    HRESULT_OF(raster, 2, (void*));
     // D3D11_SAMPLER_DESC: point filter, clamp, no comparison, use mip 0.
     struct { u32 filter, u, v, w; float bias; u32 anisotropy, comparison; float border[4], min_lod, max_lod; }
         sampler = {0, 3, 3, 3, 0, 1, 8, {0, 0, 0, 0}, 0, 0};
@@ -214,6 +227,8 @@ static void compressed(void) {
         HRESULT_OF(cloned, 2, (void*));
         HRESULT_OF(src, 2, (void*));
     }
+    check("device lost after unused graphics state", HRESULT_OF(d, 39, (void*)));
+    say("  unused wireframe and multiple viewports: OK\n");
 }
 
 // With software BC decoding the original compressed bits cannot be recovered.

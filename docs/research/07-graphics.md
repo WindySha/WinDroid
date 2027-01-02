@@ -1033,11 +1033,24 @@ the existing Escape::Unfit path removes the current device and subsequent adapte
 Windows Mobile process name WARP. Other programs retain the GPU; two genuine crashes still trigger the
 session-wide fallback. A newly started process is not blacklisted. Unsupported BC1-5 readback and
 cross-kind copies are refused rather than returning incorrect data; copies within the same BC kind
-and signedness remain supported. `POCKETNT_GPU_DECODE_BC=1` forces decoding for regression testing.
+and signedness remain supported. Rasterizer states, viewport sets and shaders which declare viewport
+indices may be prepared and discarded without being used: defer those capability checks to the
+backend when they actually take part in drawing. `POCKETNT_GPU_DECODE_BC=1` forces decoding for regression testing.
 
 [measured] On a separate 0.8.1 test APK, the device's log reported Start,
 64-bit dwm.exe and 32-bit Gecko.exe drawn by GPU Mali-G715 MC7. GPU memory
 was copied rather than exported. A BC1-5 decoder/format host regression test
 passed with ASan/UBSan (leak checking disabled in the test environment).
+[measured, 2027-01-02] With the 0.8.2-based test APK (same existing image,
+tag v0.7.6), eagerly refusing a wireframe state caused Start and DWM to
+fall back despite no wireframe draw being demonstrated. Deferring the check
+as above fixed this on the same Mali-G715 device: Start, DWM and File Explorer
+were drawn by the GPU with no fallback in the captured log. Both ARM64 and
+ARM32 `bc` tests passed exact endpoint pixel comparisons for BC1-5 uploads,
+same-kind copies and partial updates; creating/binding/replacing unused
+wireframe and multiple-viewport state did not remove the device.
+The `bc_loss` test recorded one decoded-BC readback refusal in each of two
+processes, neither counted as a loss, followed by a new GPU process that
+passed the pixel comparisons. The WARP baseline was not run on this device.
 This is not proof of complete D3D11 feature support, every app's correctness,
 or testing of other Mali models.
