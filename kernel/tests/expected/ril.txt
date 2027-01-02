@@ -17,6 +17,9 @@ other cards: 2 2 2
 told: slots: 2, the first 5, the second 1
 told: registration of 0: status 2, system 10, name 54 65, '00101', network 1-1
 told: signal of 0: system 10, 3 bars
+told: signal of 0: system 10, 2 bars
+camera 0: 1, front 0, turned by 90, 1 sizes
+camera 1: 1, front 1, turned by 270, 2 sizes
 the card's numbers: 2 2
 a call: 2, a message: 2
 half a request: 0, error 87

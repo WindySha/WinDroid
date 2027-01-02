@@ -6,7 +6,7 @@
 //   W <on 0|1> {<used 0|1> <security> <dBm> <MHz> <name>}...    Wi-Fi: the networks around, and which of them Android uses.
 //                                               Security: 0 none, 1 a password, 2 accounts; the name in hexadecimal digits
 //   W back                                      Android's panel of networks (W panel, host.cpp) is closed, or was not opened
-//   C <cards 0-2> {<in service 0|1> <roaming 0|1> <bars 0-5> <radio 0|2|3|4> <network or -> <name or ->}...
+//   P <cards 0-2> {<in service 0|1> <roaming 0|1> <bars 0-5> <radio 0|2|3|4> <network or -> <name or ->}...
 //                                               the SIM cards (nt/ril.cpp). Radio: another one (5G), GSM, UMTS, LTE; network:
 //                                               the digits of MCC and MNC; its name in hexadecimal digits
 //   Z <place>                                   the time zone, as Europe/Berlin; again when the clock was set

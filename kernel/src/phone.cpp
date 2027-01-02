@@ -74,7 +74,7 @@ bool phone_line(const std::string& line) {
         case 'W':  // it logs what may be said of it
             if (wifi_line(text)) p.changed.notify_all();
             return true;
-        case 'C':
+        case 'P':
             sim_line(text);
             return true;
         default: return false;
