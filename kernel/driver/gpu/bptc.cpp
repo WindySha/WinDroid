@@ -204,6 +204,8 @@ void decode_bc6h(const uint8_t block[16], bool is_signed, uint16_t out[16][4]) {
 
 // Scalar BC1-5 decoders adapted from PocketNT (GPL-3.0), commit
 // 9ae0a427eaf814fcd2b3828a4a61cef3e8c772fa, driver/gpu/bptc.cpp.
+// The RGB565 endpoints are expanded to 8 bits before interpolation. Compared with interpolating the
+// exact endpoint values and rounding only once, the decoded channel can differ by one of 255.
 void decode_bc123(const uint8_t* block, int which, uint8_t out[16][4]) {
     const uint8_t* colors = which == 1 ? block : block + 8;
     const int e[2] = {colors[0] | (colors[1] << 8), colors[2] | (colors[3] << 8)};

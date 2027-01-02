@@ -49,9 +49,9 @@ public:
     bool done(u32 serial) const { return int(header_->completed - serial) >= 0; }
     bool wait(u32 serial);                  // flushes if it has to; false: the Vulkan process is lost
     bool poll(u32 serial);                  // done(), for programs that ask again and again: also notices a loss
-    // Whether the GPU lacks something for a shader that needs these (Lack), or for a query. Then the kernel gives the GPU up
-    // for the session, and this client is lost.
+    // Whether the GPU lacks something needed (Lack). Refusal removes this device, but is not a GPU crash.
     bool refuses(u32 needs, bool shader = true);
+    bool refuse(u32 reason);  // an unsupported operation on an emulated format
     bool lost() const { return header_->lost; }  // what is written then goes nowhere, and every wait fails
 
     Slice take(u32 size, gpu::ArenaKind kind);

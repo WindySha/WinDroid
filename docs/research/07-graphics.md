@@ -1028,7 +1028,12 @@ BC1-5 to ordinary texels and permit only the guarded capability exceptions.
 Actual use of unsupported shaders, viewport indices/count, line fill or
 decoded BC1-5 readback still fails; no Vulkan capabilities are claimed to
 exist when they do not. A device with additional missing capabilities is
-still rejected. Keep the default and the original session fallback unchanged.
+still rejected. Known incompatibilities are now distinguished from actual driver crashes:
+the existing Escape::Unfit path removes the current device and subsequent adapter queries for the same
+Windows Mobile process name WARP. Other programs retain the GPU; two genuine crashes still trigger the
+session-wide fallback. A newly started process is not blacklisted. Unsupported BC1-5 readback and
+cross-kind copies are refused rather than returning incorrect data; copies within the same BC kind
+and signedness remain supported. `POCKETNT_GPU_DECODE_BC=1` forces decoding for regression testing.
 
 [measured] On a separate 0.8.1 test APK, the device's log reported Start,
 64-bit dwm.exe and 32-bit Gecko.exe drawn by GPU Mali-G715 MC7. GPU memory

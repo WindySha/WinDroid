@@ -576,6 +576,7 @@ struct Mapped { void* data; UINT row, slice; };
 void map(Handle h, Handle o, UINT sub, UINT type, UINT flags, Mapped* m) {
     Use u(h);
     auto& r = *static_cast<Resource*>(o.p);
+    if (u.c.lost()) return void(u.d.removed());
     if (type == 4 || (!r.staging && type != 5)) {  // WRITE_DISCARD: another piece of memory
         if (!r.staging) {
             Slice s = u.c.take(r.buffer ? (r.bytes + 15) & ~15u : r.linear_size() + 16, Upload);
@@ -709,6 +710,15 @@ void copy_part(Use& u, Resource& to, u32 to_sub, u32 x, u32 y, u32 z, Resource& 
     auto p = from.part(from_sub % from.mips);
     Box b = box ? *box : Box{0, 0, 0, INT(p.w), INT(p.h), INT(p.d)};
     if (b.right <= b.left || b.bottom <= b.top || b.back <= b.front) return;
+    // Unpacking is lossy: a decoded GPU texture cannot be read as its original blocks, and a copy cannot
+    // reinterpret them as a different BC kind (or signedness). Refuse before enqueuing a command.
+    const auto& formats = u.c.header().formats;
+    auto decoded = [&](const Resource& r) { return bc15(r.format) && (formats[r.format] & Decoded); };
+    if (!from.staging && decoded(from) && to.staging)
+        return u.c.refuse(LacksDecodedBCReadback), void(u.d.removed());
+    if ((!from.staging && decoded(from)) || (!to.staging && decoded(to)))
+        if (!compatible_decoded_bc(from.format, to.format))
+            return u.c.refuse(LacksDecodedBCCopy), void(u.d.removed());
     refresh(u, from);
     draws_to(u, to);
     copy_box(u, to, to_sub, x, y, z, from, from_sub, b, false);
@@ -748,6 +758,11 @@ void create_view(Use& u, ViewKind kind, const ViewArgs* a, const UINT* v, void* 
     auto& r = *static_cast<Resource*>(a->resource.p);
     o.of = &r;
     o.kind = kind;
+    // For BC4/5 the signed and unsigned endpoint interpolation differs. Reinterpreting decoded texels
+    // through a signed view of a typeless (decoded as unsigned) texture would not reproduce the block data.
+    if (!r.buffer && bc15(r.format) && (u.c.header().formats[r.format] & Decoded) &&
+        !compatible_decoded_bc(r.format, a->format))
+        return u.c.refuse(LacksDecodedBCView), void(u.d.removed());
     o.id = u.c.new_id(Views);
     ViewCmd k{};
     k.id = o.id, k.resource = r.id, k.kind = kind, k.format = a->format, k.mips = 1;
@@ -863,6 +878,8 @@ struct RasterArgs1 : RasterArgs { UINT samples; };
 template <typename T>
 void create_raster(Handle h, const T* a, Handle to, Handle) {
     Use u(h);
+    static_cast<Numbered*>(to.p)->id = 0;
+    if (a->fill == 2 && u.c.refuses(LacksWireframe, false)) return void(u.d.removed());
     u32 id = static_cast<Numbered*>(to.p)->id = u.c.new_id(Rasters);
     auto& k = u.add<RasterCmd>(Op::CreateRaster);
     k.id = id, k.samples = 0;
@@ -890,15 +907,18 @@ void send_shader(Use& u, u32 id, const UINT* code, const StreamEntry* so, u32 n,
 }
 // What a shader needs that not every phone's GPU has (Lack). The code: version and kind, length, then instructions.
 u32 needs_of(const UINT* code) {
-    enum { CustomData = 53, FirstSystemInput = 96, LastOutput = 103, ClipDistance = 2, CullDistance = 3, Geometry = 2 };
+    enum { CustomData = 53, FirstSystemInput = 96, LastOutput = 103, ClipDistance = 2, CullDistance = 3, ViewportIndex = 5, Geometry = 2 };
     u32 needs = code[0] >> 16 == Geometry ? gpu::LacksGeometry : 0;
     for (u32 at = 2, n; at < code[1]; at += n) {
         const u32 op = code[at] & 0x7FF;
         n = op == CustomData ? (at + 1 < code[1] ? code[at + 1] : 0) : code[at] >> 24 & 0x7F;
         if (!n || n > code[1] - at) break;
         // The declarations of inputs and outputs with a system's meaning have it as their last word.
-        if (op >= FirstSystemInput && op <= LastOutput && op != 98 && op != 101 && n > 2)
-            if (u32 name = code[at + n - 1]; name == ClipDistance || name == CullDistance) needs |= gpu::LacksClips;
+        if (op >= FirstSystemInput && op <= LastOutput && op != 98 && op != 101 && n > 2) {
+            const u32 name = code[at + n - 1];
+            if (name == ClipDistance || name == CullDistance) needs |= gpu::LacksClips;
+            if (name == ViewportIndex) needs |= gpu::LacksViewports;
+        }
     }
     return needs;
 }
@@ -999,6 +1019,7 @@ void set_index_buffer(Handle h, Handle o, UINT format, UINT offset) {
 }
 void set_viewports(Handle h, UINT n, UINT, const float (*v)[6]) {
     Use u(h);
+    if (n > 1 && u.c.refuses(LacksViewports, false)) return void(u.d.removed());
     auto& k = u.add<ViewportsCmd>(Op::Viewports);
     k.count = min_u(n, 16);
     memcpy(k.v, v, k.count * sizeof k.v[0]);

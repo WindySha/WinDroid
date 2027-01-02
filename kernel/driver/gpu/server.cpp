@@ -21,6 +21,8 @@
 #include <atomic>
 #include <cerrno>
 #include <condition_variable>
+#include <cmath>
+#include <csignal>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -71,13 +73,19 @@ void wake(volatile u32* at) { syscall(SYS_futex, at, FUTEX_WAKE, INT32_MAX, null
     log("[gpu] %s (%d)", why, code);
     if (g_header) {
         snprintf(g_header->why, sizeof g_header->why, "%s", why);
-        g_header->lost = 1;
+        __atomic_store_n(&g_header->lost, 1, __ATOMIC_RELEASE);
         g_header->ready = 1;
         wake(&g_header->ready);
-        g_header->completed = g_header->completed + 1;  // whoever waits looks again
+        // Never publish an unfinished submission as completed. Waiters recheck lost on wake/timeout.
         wake(&g_header->completed);
     }
     _exit(1);
+}
+// A last line of defence for commands not rejected by the UMD, including an older UMD. Publish a known
+// incompatibility before reporting loss so the kernel can distinguish it from a Vulkan driver crash.
+[[noreturn]] void refuse(u32 why, const char* text) {
+    __atomic_store_n(&g_header->unsupported, why, __ATOMIC_RELEASE);
+    die(text);
 }
 #define VK(x)                                      \
     do {                                           \
@@ -247,8 +255,8 @@ void init_device() {
         proc(p_draw_xfb, "vkCmdDrawIndirectByteCountEXT");
     }
 
-    // Only an explicitly exempt process can use the compatibility path. Keep the stricter check for other programs:
-    // decoded blocks cannot be read back in this driver yet.
+    // Only explicitly exempt programs, or tests forcing the decoding, use this compatibility path.
+    // Decoded blocks cannot yet be read back, and the UMD refuses such use before sending a command.
     auto missing_texture = [&](std::initializer_list<VkFormat> formats) {
         for (VkFormat format : formats) {
             VkFormatProperties p{};
@@ -258,10 +266,12 @@ void init_device() {
         }
         return false;
     };
-    if (g_header->exempt) {
-        g_decode_bc = missing_texture({VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK,
+    const char* force = getenv("POCKETNT_GPU_DECODE_BC");
+    const bool force_bc = force && !strcmp(force, "1");
+    if (g_header->exempt || force_bc) {
+        g_decode_bc = force_bc || missing_texture({VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK,
                                       VK_FORMAT_BC2_SRGB_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK});
-        g_decode_rgtc = missing_texture({VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC4_SNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC5_SNORM_BLOCK});
+        g_decode_rgtc = force_bc || missing_texture({VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC4_SNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC5_SNORM_BLOCK});
         if (g_decode_bc || g_decode_rgtc) log("[gpu] unpacks%s%s itself", g_decode_bc ? " BC1-3" : "", g_decode_rgtc ? " BC4-5" : "");
     }
     VkFormatProperties bc7;
@@ -283,6 +293,7 @@ void init_device() {
         if (d.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) r |= Depth;
         if (p.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) r |= Vertex;
         if (x.block > 1) r &= Sampled | Filtered;
+        if (x.decode) r |= Decoded;
         g_header->formats[i] = r;
         if (x.block > 1 && (!(r & Sampled) || (x.decode && x.decode < 6 && !(r & Filtered)))) need(false, ("block format " + std::to_string(i)).c_str());
     }
@@ -855,7 +866,7 @@ Variant* variant(Shader& s, dxbc::Key& key) {
     if (s.stage == dxbc::Stage::Compute) uses("compute shaders");
     if (!s.so.empty()) uses("stream output");
     if (v->info.clips) uses("clip distances");
-    if (v->info.viewport_index && (g_header->lacks & LacksViewports)) die("the shader needs viewport indices, which this GPU lacks");
+    if (v->info.viewport_index && (g_header->lacks & LacksViewports)) refuse(LacksViewports, "the shader needs viewport indices, which this GPU lacks");
     for (auto& x : v->info.slots) if (x.binding >= dxbc::kUavs) uses("unordered access");
     VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, spirv.size() * 4, spirv.data()};
     VK(vkCreateShaderModule(g_dev, &mi, nullptr, &v->module));
@@ -1038,7 +1049,7 @@ VkPrimitiveTopology topology_of(u32 t) {
 }
 
 Pipeline make_pipeline(const PipelineKey& k) {
-    if (k.fill == 2 && (g_header->lacks & LacksWireframe)) die("the program needs wire frames, which this GPU lacks");
+    if (k.fill == 2 && (g_header->lacks & LacksWireframe)) refuse(LacksWireframe, "the program needs wire frames, which this GPU lacks");
     Pipeline p;
     VkDescriptorSetLayout sets[5];
     static constexpr u8 kOrder[5] = {1, 0, 2, 3, 4};  // set -> stage
@@ -1386,6 +1397,8 @@ void create_view(const ViewCmd& c) {
     if (c.dimension != dxbc::Buffer) {
         auto im = g_images[c.resource];
         if (!im) return;
+        if (im->format.decode && im->format.decode < 6 && !compatible_decoded_bc(im->is.format, c.format))
+            refuse(LacksDecodedBCView, "reinterpreting unpacked BC1-5 through a different kind of view is not implemented");
         v->image = im;
         v->view = make_view(c, *im, c.dimension, &v->format);
         v->width = im->width(c.mip);
@@ -1691,7 +1704,7 @@ void set_state() {
     VkViewport v[16];
     VkRect2D r[16];
     u32 n = std::clamp(x.viewports.count, 1u, 16u);
-    if (n > 1 && (g_header->lacks & LacksViewports)) die("the program needs several viewports, which this GPU lacks");
+    if (n > 1 && (g_header->lacks & LacksViewports)) refuse(LacksViewports, "the program needs several viewports, which this GPU lacks");
     auto* raster = g_rasters.get(x.raster);
     for (u32 i = 0; i < n; ++i) {
         auto* f = x.viewports.v[i];  // x, y, width, height, near, far; y grows the other way
@@ -1922,7 +1935,7 @@ void upload_decoded(const TransferCmd& k, const Image& im) {
     u32 texel = which == 6 ? 8 : which == 4 ? 1 : which == 5 ? 2 : 4, bw = (k.w + 3) / 4, bh = (k.h + 3) / 4, row = bw * 4 * texel;
     auto [buffer, p] = scratch(u64(row) * bh * 4 * k.d);
     auto* to = static_cast<u8*>(p);
-    std::vector<u8> line(k.row_pitch);
+    std::vector<u8> line(bw * im.format.bytes);
     for (u32 z = 0; z < k.d; ++z)
         for (u32 y = 0; y < bh; ++y) {
             memcpy(line.data(), g_arenas[k.at.arena].map + k.at.offset + u64(z) * k.slice_pitch + u64(y) * k.row_pitch, line.size());
@@ -2339,7 +2352,7 @@ void run(const Command* c) {
         outside();
         if (im->format.decode) {
             if (up) upload_decoded(k, *im), g_dirty = true;
-            else if (im->format.decode < 6) die("reading back unpacked BC1-5 is not implemented", int(im->is.format));
+            else if (im->format.decode < 6) refuse(LacksDecodedBCReadback, "reading back unpacked BC1-5 is not implemented");
             else log("[gpu] reading back format %u is not implemented", im->is.format);
             break;
         }
@@ -2390,7 +2403,8 @@ void run(const Command* c) {
         Image *to = g_images.get(k.to), *from = g_images.get(k.from);
         if (!to || !from) break;
         if ((to->format.decode && to->format.decode < 6) || (from->format.decode && from->format.decode < 6))
-            if (to->format.decode != from->format.decode) die("copying between unpacked BC1-5 and a different kind is not implemented");
+            if (to->format.decode != from->format.decode || !compatible_decoded_bc(to->is.format, from->is.format))
+                refuse(LacksDecodedBCCopy, "copying between unpacked BC1-5 and a different kind is not implemented");
         outside();
         VkImageCopy r{{from->aspects(), k.from_mip, k.from_layer, 1}, {int(k.fx), int(k.fy), int(k.fz)}, {to->aspects(), k.to_mip, k.to_layer, 1}, {int(k.x), int(k.y), int(k.z)}, {k.w, k.h, k.d}};
         auto meet = [](u32 a, u32 b, u32 n) { return a < b + n && b < a + n; };
