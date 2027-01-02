@@ -165,7 +165,7 @@ reason = "as BootPrep.exe does; profile of LocalSystem"
 [[ours]]
 path = 'Windows\System32\pntd3d.dll' # the kernel and the app look for this name
 source = 'work/build/driver/pntd3d.dll'
-sha256 = '87922d5273b84f71b4805e2c35374c386ef5031d97e37d6d7c511536e9086959'
+sha256 = 'c407184cc19c5ec9bf4fef49ca9047361758e298015f70a0acd12fee89f1f031'
 rights_of = 'Windows\System32\d3d10warp.dll'
 made_by = 'kernel/driver/umd/build.sh'
 reason = "Direct3D 11 driver for the phone's GPU; Start uses it if the user switches it on"
@@ -173,7 +173,7 @@ reason = "Direct3D 11 driver for the phone's GPU; Start uses it if the user swit
 [[ours]]
 path = 'Windows\SysArm32\pntd3d.dll'
 source = 'work/build/driver/arm/pntd3d.dll'
-sha256 = '18ce3a5f37690e6e8ab704bd6e7bc31b63bdadf49c74b3d0be769285bea1745f'
+sha256 = '0b0f2335d01b00abd1e1337d5fb96f7de64127d951276101cc6c79b7cbe8175b'
 rights_of = 'Windows\SysArm32\d3d10warp.dll'
 made_by = 'kernel/driver/umd/build.sh'
 reason = "the same for 32-bit programs: only those that POCKETNT_GPU names use it, and the app names none"

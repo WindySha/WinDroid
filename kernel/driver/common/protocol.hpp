@@ -32,7 +32,7 @@ struct Header {
     u64 timestamp_frequency;
     u8 formats[192];         // Features of each DXGI format
     // From the kernel, before the Vulkan process starts:
-    u32 exempt;              // the program is known to do without what Lack names
+    u32 exempt;              // allow guarded use without the features that Lack names
     u32 fail_shader;         // for tests: the shader with this number counts as one that the GPU lacks something for
     // From the Vulkan process:
     u32 lacks;               // Lack bits
@@ -41,10 +41,21 @@ struct Header {
     // Appended at the end so pntd3d.dll's field offsets remain unchanged:
     u32 skip_self_test;      // kernel -> pntgpu: an earlier pntgpu in this session already passed draws_and_shares()
     u32 use_copy;            // bidirectional: 1 if VK_KHR_external_memory_fd was not usable
+    u32 unsupported;         // reason bits published before lost: a known unsupported operation, not a driver crash
 };
 // Direct3D 11.0 has these and some phones' GPUs do not. A program that is exempt gets the driver all the same; when it
-// makes a shader (or a query) that needs one of them, that fails, and WARP takes over for the rest of the session.
-enum Lack : u32 { LacksGeometry = 1, LacksStreamOut = 2, LacksClips = 4, FailsForTest = 8 };
+// asks for one of them, that device is lost. Windows Mobile can subsequently name WARP to only that program.
+// BC bits identify operations on decoded textures, not missing Vulkan feature bits in Header::lacks.
+enum Lack : u32 {
+    LacksGeometry = 1, LacksStreamOut = 2, LacksClips = 4, FailsForTest = 8, LacksViewports = 16,
+    LacksWireframe = 32, LacksDecodedBCReadback = 64, LacksDecodedBCCopy = 128, LacksDecodedBCView = 256,
+};
+constexpr bool bc15(u32 format) { return format >= 70 && format <= 84; }
+constexpr u32 bc_kind(u32 format) { return bc15(format) ? (format - 70) / 3 + 1 : 0; }
+constexpr bool bc_signed(u32 format) { return format == 81 || format == 84; }
+constexpr bool compatible_decoded_bc(u32 a, u32 b) {
+    return bc_kind(a) == bc_kind(b) && bc_signed(a) == bc_signed(b);
+}
 enum Features : u8 { Sampled = 1, Target = 2, Blendable = 4, Depth = 8, Vertex = 16, Storage = 32, Decoded = 64, Filtered = 128 };
 
 // D3DKMTEscape on the GPU adapter: driver-private data for the kernel.

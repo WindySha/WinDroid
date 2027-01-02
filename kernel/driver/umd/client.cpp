@@ -53,11 +53,17 @@ bool Client::connect() {
 }
 
 bool Client::refuses(u32 needs, bool shader) {
-    u32 b = 0, lacks = header_->lacks & needs;
+    u32 lacks = header_->lacks & needs;
     if (shader && ++shaders_ == header_->fail_shader) lacks |= gpu::FailsForTest;
-    if (!lacks || lost()) return false;
+    if (!lacks) return false;
+    return refuse(lacks);
+}
+
+bool Client::refuse(u32 reason) {
+    if (lost()) return true;
+    u32 b = 0;
     u64 p = 0;
-    escape(gpu::Escape::Unfit, lacks, b, p);
+    escape(gpu::Escape::Unfit, reason, b, p);
     return true;
 }
 
@@ -133,8 +139,10 @@ u32 Client::flush() {
 }
 
 bool Client::wait(u32 serial) {
+    if (lost()) return false;
     if (int(serial - serial_) >= 0) flush();
     for (int i = 0; i < 500; ++i) {
+        if (lost()) return false;
         if (done(serial)) return true;
         YieldProcessor();
     }
@@ -149,10 +157,11 @@ bool Client::wait(u32 serial) {
         u64 p = 0;
         escape(gpu::Escape::Wait, serial, b, p);
     }
-    return true;
+    return !lost();
 }
 
 bool Client::poll(u32 serial) {
+    if (lost()) return false;
     if (done(serial)) return true;
     if (const u64 now = GetTickCount64(); !header_->lost && now - looked_ >= 100) {
         looked_ = now;
@@ -160,7 +169,7 @@ bool Client::poll(u32 serial) {
         u64 p = 0;
         escape(gpu::Escape::Wait, serial, b, p);
     }
-    return done(serial);
+    return !lost() && done(serial);
 }
 
 void Client::fast_copy(void* dst, const void* src, u32 bytes) {

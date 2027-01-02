@@ -3,13 +3,14 @@
 //
 // Android may end the Vulkan process at any time, and a phone's GPU may lack something. A program that loses its Vulkan
 // process gets "device removed" from the driver, as on Windows after a driver's fault, and makes a new device. That one
-// has a new Vulkan process, or WARP after the second loss in a session. The first program that asks finds out whether
-// the GPU is fit at all: then WARP is named to all from the start (NtGdiDdDDIQueryAdapterInfo).
+// has a new Vulkan process, or WARP after the second actual loss in a session. A known unsupported feature instead
+// gives WARP to only that program when it next makes a device. A failure to start the GPU is still session-wide.
 #include "gpu.hpp"
 
 #include <fcntl.h>
 #include <linux/futex.h>
 #include <linux/memfd.h>
+#include <strings.h>
 #include <poll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -28,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "../boot.hpp"
 #include "../log.hpp"
 #include "../spawn.hpp"
 #include "../vm.hpp"
@@ -51,6 +53,25 @@ struct Session {  // for all programs
 };
 Session& session() { return shared_state<Session>(SLOT_GPU); }
 
+// Protected by g_mu. Each Windows process has its own kernel instance: only the Session above is shared.
+// Do not turn a capability mismatch in one app into a global decision about the GPU.
+std::string g_program_why;
+void program_unfit(u32 lacks) {
+    if (!g_program_why.empty()) return;
+    std::string what;
+    for (auto [bit, name] : {std::pair{LacksGeometry, "geometry shaders"}, {LacksStreamOut, "stream output"},
+                             {LacksClips, "clip distances"}, {FailsForTest, "what POCKETNT_GPU_FAIL stands for"},
+                             {LacksViewports, "several viewports or viewport indices"}, {LacksWireframe, "wire frames"},
+                             {LacksDecodedBCReadback, "readback of unpacked BC1-5 blocks"},
+                             {LacksDecodedBCCopy, "copying unpacked BC1-5 blocks to a different kind"},
+                             {LacksDecodedBCView, "reinterpreting unpacked BC1-5 blocks through a different kind of view"}})
+        if (lacks & bit) what += (what.empty() ? "" : " and ") + std::string(name);
+    if (what.empty()) what = "an unsupported feature";
+    const auto& path = process().image_path;
+    g_program_why = narrow(path.substr(path.rfind(u'\\') + 1)) + " needs " + what + ", which this driver cannot provide";
+    logf("[gpu] %s; this program falls back to WARP (not counted as a loss)", g_program_why.c_str());
+}
+
 struct Link {  // to one Vulkan process
     int sock = -1, pid = -1;
     Header* header = nullptr;
@@ -69,8 +90,10 @@ struct Link {  // to one Vulkan process
     bool alive() {
         pollfd p{sock, 0, 0};
         if (!header->lost && poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR))) header->lost = 1;
-        if (header->lost && !std::exchange(counted, true))
-            logf("[gpu] the Vulkan process has ended: loss %u of this session", ++session().losses);
+        if (__atomic_load_n(&header->lost, __ATOMIC_ACQUIRE) && !std::exchange(counted, true)) {
+            if (u32 reason = __atomic_load_n(&header->unsupported, __ATOMIC_ACQUIRE)) program_unfit(reason);
+            else logf("[gpu] the Vulkan process has ended: loss %u of this session", ++session().losses);
+        }
         return !header->lost;
     }
 };
@@ -119,7 +142,15 @@ std::shared_ptr<Link> start(std::string& why) {
                                                 wow::active() ? wow::kZeroBits : 0)) &&
         socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) == 0) {
         l->header = reinterpret_cast<Header*>(l->base);
-        l->header->exempt = is_start();
+        // The all-apps switch opts into the same guarded compatibility path as Start.
+        // The backend and UMD still reject actual use of unsupported features.
+        const char* mode = std::getenv("POCKETNT_GPU");
+        const bool apps_compat = windows_mobile() && mode && !strcasecmp(mode, "apps");
+        l->header->exempt = is_start() || apps_compat;
+        if (apps_compat) {
+            const auto app = narrow(process().image_path.substr(process().image_path.find_last_of(u'\\') + 1));
+            logf("[gpu] %s: experimental apps/DWM compatibility", app.c_str());
+        }
         if (session().verified.load(std::memory_order_acquire)) {
             l->header->skip_self_test = 1;
             l->header->use_copy = session().use_copy.load(std::memory_order_acquire) ? 1 : 0;
@@ -156,6 +187,9 @@ std::shared_ptr<Link> start(std::string& why) {
 
 NTSTATUS connect(Escape& e) {
     std::lock_guard lk(g_mu);
+    // A device being recreated may call Connect directly without querying the adapter again.
+    for (auto& [n, old] : g_links) old->alive();
+    if (!g_program_why.empty()) return st::UNSUCCESSFUL;
     auto l = std::exchange(g_first, nullptr);
     std::string why;
     if (!l || !l->alive()) l = start(why);
@@ -199,8 +233,11 @@ NTSTATUS wait(Link& l, const Escape& e) {
     NTSTATUS s = st::TIMEOUT;
     for (u32 ms = 0;;) {
         const u32 seen = h.completed;
-        if (static_cast<i32>(seen - e.a) >= 0) s = st::SUCCESS;
-        else if (h.lost) s = st::UNSUCCESSFUL;
+        if (h.lost) {
+            std::lock_guard lk(g_mu);
+            l.alive();
+            s = st::UNSUCCESSFUL;
+        } else if (static_cast<i32>(seen - e.a) >= 0) s = st::SUCCESS;
         if (s != st::TIMEOUT || ms >= e.b) break;
         if (wait_word(&h.completed, seen, 50)) continue;
         ms += 50;
@@ -220,7 +257,7 @@ bool gpu_fit() {
     for (auto& [n, l] : g_links)
         if (l->alive()) first = false;
     if (g_first && !g_first->alive()) g_first = nullptr, first = true;
-    if (s.unfit || s.losses >= kLosses) return false;
+    if (!g_program_why.empty() || s.unfit || s.losses >= kLosses) return false;
     std::string why;
     if (first && !(g_first = start(why))) return give_up(why), false;
     return true;
@@ -239,24 +276,26 @@ void start_uses_warp(const char* why) {
     static std::mutex mu;
     static std::string said;
     Session& s = session();
-    std::string now = why       ? why
-                      : s.unfit ? s.why
-                                : "the GPU was lost " + std::to_string(s.losses) + " times in this session";
+    std::string now;
+    {
+        std::lock_guard lk(g_mu);
+        now = why ? why : !g_program_why.empty() ? g_program_why : s.unfit ? s.why
+            : "the GPU was lost " + std::to_string(s.losses) + " times in this session";
+    }
     std::lock_guard lk(mu);
     if (std::exchange(said, now) != now) logf("[start] drawn by WARP, because %s", now.c_str());
 }
 
 // The driver has been asked for something this GPU lacks. Its devices are lost, as when the Vulkan process ends.
 static NTSTATUS unfit(Link& l, u32 lacks) {
-    std::string what;
-    for (auto [bit, name] : {std::pair{LacksGeometry, "geometry shaders"}, {LacksStreamOut, "stream output"}, {LacksClips, "clip distances"},
-                             {FailsForTest, "what POCKETNT_GPU_FAIL stands for"}})
-        if (lacks & bit) what += (what.empty() ? "" : " and ") + std::string(name);
-    const std::u16string& path = process().image_path;
-    give_up(narrow(path.substr(path.rfind(u'\\') + 1)) + " needs " + what + ", which this GPU lacks");
+    if (!lacks) return st::INVALID_PARAMETER;
     std::lock_guard lk(g_mu);
-    l.counted = true;  // no loss: the session has given up already
-    l.header->lost = 1;
+    if (!l.alive()) return st::UNSUCCESSFUL;  // an earlier genuine crash must not be relabelled
+    program_unfit(lacks);
+    l.counted = true;
+    __atomic_store_n(&l.header->unsupported, lacks, __ATOMIC_RELEASE);
+    __atomic_store_n(&l.header->lost, 1, __ATOMIC_RELEASE);
+    syscall(SYS_futex, &l.header->completed, FUTEX_WAKE, INT32_MAX, nullptr, nullptr, 0);
     return st::SUCCESS;
 }
 

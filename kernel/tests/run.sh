@@ -16,7 +16,7 @@ OUT="$HERE/../../work/build/tests/$(basename "$DIR")/out"  # one for each direct
 accept=0
 [ "${1:-}" = --accept ] && accept=1 && shift
 names=("$@")
-[ $# -gt 0 ] || names=(boot app forward trap poplist keyed stack view wait wakes port promise views remote window refresh messages queue touch readers buttons sinks fingers net socks stranger wfp phone ril nlm wifi motion devquery devices devrace camera movie filming aac consent sound console security acting rights programs android loglimit outside sizes trace disk cpu crypt saved position path setting token hive keys regnotify oplock states quirk protect jit barrier transaction link names apps full journal index regrace cells job budget com critical ends leave killed dwm shared m4 quota torn gpu chain cmd32 saved32 io32 trap32 fault32 code32 cache32 frozen32 threads32 port32 promise32 views32 window32 net32 socks32 crypt32 float32 vector32 crc32 sweep forward32 camera32 movie32 filming32 aac32 medialib32 tls https https32 arch)
+[ $# -gt 0 ] || names=(boot app forward trap poplist keyed stack view wait wakes port promise views remote window refresh messages queue touch readers buttons sinks fingers net socks stranger wfp phone ril nlm wifi motion devquery devices devrace camera movie filming aac consent sound console security acting rights programs android loglimit outside sizes trace disk cpu crypt saved position path setting token hive keys regnotify oplock states quirk protect jit barrier transaction link names apps full journal index regrace cells job budget com critical ends leave killed dwm shared m4 quota torn gpu bc bc_loss chain cmd32 saved32 io32 trap32 fault32 code32 cache32 frozen32 threads32 port32 promise32 views32 window32 net32 socks32 crypt32 float32 vector32 crc32 sweep forward32 camera32 movie32 filming32 aac32 medialib32 tls https https32 arch)
 journal="$DIR/$WINROOT/Windows/System32/config/POCKETNT.JOURNAL"
 mkdir -p "$OUT" "$WANT"
 
@@ -401,6 +401,23 @@ one() {
              done
              echo "--- made by the 32-bit one, on a GPU with as small texel buffers as a phone's"
              VARS="POCKETNT_GPU=gpu.exe,gpu32.exe POCKETNT_GPU_LACKS=ok POCKETNT_GPU_TEXELS=65536" run 40 'C:\t\gpu32.exe' 'C:\t\gpu.exe' ;;
+        # The same compressed textures on WARP and on the GPU with software block decoding forced, even if it has BC formats.
+        bc) for d in System32 SysArm32; do
+                on_device "[ -f $DIR/$WINROOT/Windows/$d/pntd3d.dll ]" || { echo "skipped: no pntd3d.dll in $d (driver/umd/build.sh)"; return; }
+            done
+            for program in gpu gpu32; do
+                for who in 0 "$program.exe"; do
+                    echo "--- $program.exe, the GPU is for: $who"
+                    VARS="POCKETNT_GPU=$who POCKETNT_GPU_LACKS=ok POCKETNT_GPU_DECODE_BC=1" run 40 "C:\\t\\$program.exe" bc
+                done
+            done ;;
+        # Two capability refusals in distinct programs of one session must not cost the third program its GPU.
+        bc_loss) for d in System32 SysArm32; do
+                     on_device "[ -f $DIR/$WINROOT/Windows/$d/pntd3d.dll ]" || { echo "skipped: no pntd3d.dll in $d (driver/umd/build.sh)"; return; }
+                 done
+                 VARS="POCKETNT_GPU=gpu.exe,gpu32.exe POCKETNT_GPU_LACKS=ok POCKETNT_GPU_DECODE_BC=1" run 90 'C:\\Windows\\System32\\cmd.exe' /c 'C:\\t\\gpu.exe bc_refuse & C:\\t\\gpu32.exe bc_refuse & C:\\t\\gpu.exe bc'
+                 "$VM" log | grep -a 'needs readback of unpacked BC1-5 blocks.*not counted as a loss' | sed -E 's/^<[0-9]+> ([0-9.]+ )?//'
+                 "$VM" log | grep -a 'the Vulkan process has ended: loss' | sed -E 's/^<[0-9]+> ([0-9.]+ )?//' ;;
         # 32-bit programs: the system's own, its exit code, and one kind of program starting the other.
         cmd32) run 20 'C:\Windows\SysArm32\cmd.exe' /c ver
                run 20 'C:\Windows\SysArm32\cmd.exe' /c 'exit 7'

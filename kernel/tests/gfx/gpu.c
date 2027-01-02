@@ -5,6 +5,7 @@
 // a camera's picture needs, and what the runtime promises programs of a driver for Direct3D 11.1.
 //   gpu.exe PROGRAM    the test; PROGRAM is the other one
 //   gpu.exe chain      only the buffers of a swap chain: it needs dwm.exe (test.sh chain)
+//   gpu.exe bc         upload, sample, copy and update BC1 through BC5
 // link: d3d11.dll D3DCompiler_47.dll kernelbase.dll ntdll.dll win32u.dll
 #include "../src/test.h"
 
@@ -53,6 +54,8 @@ static const char kCode[] =
     "float4 vs(uint i : SV_VertexID) : SV_Position { return float4(float2((i << 1) & 2, i & 2) * float2(2, -2) + float2(-1, 1), 0, 1); }\n"
     "float4 flat() : SV_Target { return k; }\n"
     "float4 copy(float4 p : SV_Position) : SV_Target { return t.Load(int3(p.xy, 0)); }\n"
+    "SamplerState point_sample : register(s0);\n"
+    "float4 bc(float4 p : SV_Position) : SV_Target { return t.SampleLevel(point_sample, p.xy / 8, 0); }\n"
     "Texture2D colour : register(t1);\n"
     "float4 video(float4 p : SV_Position) : SV_Target { return float4(t.Load(int3(p.xy, 0)).r, colour.Load(int3(p.xy / 2, 0)).rg, 1); }\n"
     "float4 sad(float4 p : SV_Position) : SV_Target { uint4 r = msad4(0x20406080, uint2(0x21426384, 0x20406080), uint4(1, 2, 3, 4)); return float4(r) / 255; }\n"
@@ -136,6 +139,116 @@ static void draw(void* target, void* with) {
 static void clear(void* target, float r, float g, float b, float a) {
     float k[4] = {r, g, b, a};
     VOID_OF(c, 50, (void*, void*, const float*), target, k);
+}
+
+// ---- compressed textures ----
+
+// Exact endpoints (not interpolated values): WARP and Vulkan may round the latter differently.
+// Four distinct 4x4 blocks, with padding after each row of two, expose bad block strides.
+static void bc_block(u8* p, int kind, int colour, int high) {
+    memset(p, 0, kind == 1 || kind == 4 ? 8 : 16);
+    if (kind <= 3) {
+        u8* rgb = p + (kind == 1 ? 0 : 8);
+        rgb[0] = 0x00; rgb[1] = 0xF8;  // 565 red
+        rgb[2] = 0xE0; rgb[3] = 0x07;  // 565 green
+        memset(rgb + 4, colour ? 0x55 : 0, 4);
+        if (kind == 2) memset(p, high ? 0xFF : 0, 8);
+        if (kind == 3) p[0] = high ? 255 : 0;
+    } else {
+        p[0] = colour ? 0 : 255;
+        if (kind == 5) p[8] = high ? 255 : 0;
+    }
+}
+static void bc_picture(void* src, void* into, void* to, void* ps, int kind, int updated) {
+    void* seen = view(7, src);
+    VOID_OF(c, 8, (void*, u32, u32, void**), 0, 1, &seen);
+    draw(to, ps);
+    VOID_OF(c, 8, (void*, u32, u32, void**), 0, 1, &none);
+    TextureDesc desc = {8, 8, 1, 1, RGBA, 1, 0, 3, 0, 0x20000, 0};
+    void* back = 0;
+    Mapped m = {0};
+    check("no BC picture staging texture", HRESULT_OF(d, 5, (void*, const TextureDesc*, const void*, void**), &desc, 0, &back));
+    VOID_OF(c, 47, (void*, void*, void*), back, into);
+    check("BC picture not mapped", HRESULT_OF(c, 14, (void*, void*, u32, u32, u32, Mapped*), back, 0, 1, 0, &m));
+    for (u32 y = 0; y < 8; ++y) for (u32 x = 0; x < 8; ++x) {
+        int colour = (x / 4) ^ (y / 4), high = y < 4;
+        if (updated && x >= 4 && y >= 4) colour = 1, high = 1;
+        u32 want = colour ? 0x0000FF00 : 0x000000FF;
+        if (kind >= 4) want = (colour ? 0 : 0xFF) | (kind == 5 && high ? 0xFF00 : 0);
+        want |= kind == 1 || kind >= 4 || high ? 0xFF000000 : 0;
+        u32 got = *(const u32*)((const u8*)m.data + y * m.row + x * 4);
+        if (got != want) say("BC%d pixel %d,%d: %x, expected %x\n", kind, x, y, got, want), ExitProcess(1);
+    }
+    VOID_OF(c, 15, (void*, void*, u32), back, 0);
+    HRESULT_OF(back, 2, (void*));
+    HRESULT_OF(seen, 2, (void*));
+}
+static void compressed(void) {
+    // D3D runtimes create more raster states than they use. Merely creating
+    // and binding then replacing wireframe/multiple viewport state must not
+    // remove a device; the following real draws use only solid and one viewport.
+    struct { u32 fill, cull, ccw; i32 bias; float bias_clamp, slope; u32 clip, scissor, multisample, line_aa; }
+        wire = {2, 3, 0, 0, 0, 0, 1, 0, 0, 0};
+    void* raster = 0;
+    check("cannot create unused wireframe state", HRESULT_OF(d, 22, (void*, const void*, void**), &wire, &raster));
+    VOID_OF(c, 43, (void*, void*), raster);
+    VOID_OF(c, 43, (void*, void*), 0);
+    Viewport viewports[2] = {{0, 0, 8, 8, 0, 1}, {0, 0, 4, 4, 0, 1}};
+    VOID_OF(c, 44, (void*, u32, const Viewport*), 2, viewports);
+    VOID_OF(c, 44, (void*, u32, const Viewport*), 1, viewports);
+    HRESULT_OF(raster, 2, (void*));
+    // D3D11_SAMPLER_DESC: point filter, clamp, no comparison, use mip 0.
+    struct { u32 filter, u, v, w; float bias; u32 anisotropy, comparison; float border[4], min_lod, max_lod; }
+        sampler = {0, 3, 3, 3, 0, 1, 8, {0, 0, 0, 0}, 0, 0};
+    void* point = 0;
+    check("no BC sampler", HRESULT_OF(d, 23, (void*, const void*, void**), &sampler, &point));
+    VOID_OF(c, 10, (void*, u32, u32, void**), 0, 1, &point);
+    void *ps = shader("bc", "ps_4_0", 15), *into = texture(RGBA, TARGET, 0), *to = view(9, into);
+    static const u32 formats[] = {71, 74, 77, 80, 83};  // BC1-5 UNORM
+    for (int kind = 1; kind <= 5; ++kind) {
+        u32 bytes = kind == 1 || kind == 4 ? 8 : 16, row = 2 * bytes + 8;
+        u8 blocks[80];
+        memset(blocks, 0xCD, sizeof blocks);
+        for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x)
+            bc_block(blocks + y * row + x * bytes, kind, x ^ y, !y);
+        TextureDesc desc = {8, 8, 1, 1, formats[kind - 1], 1, 0, 0, SEEN, 0, 0};
+        Data data = {blocks, row, row * 2};
+        void *src = 0, *cloned = 0;
+        check("no BC texture", HRESULT_OF(d, 5, (void*, const TextureDesc*, const Data*, void**), &desc, &data, &src));
+        bc_picture(src, into, to, ps, kind, 0);
+        check("no BC copy texture", HRESULT_OF(d, 5, (void*, const TextureDesc*, const Data*, void**), &desc, 0, &cloned));
+        VOID_OF(c, 47, (void*, void*, void*), cloned, src);
+        bc_picture(cloned, into, to, ps, kind, 0);
+        Box part = {4, 4, 0, 8, 8, 1};
+        bc_block(blocks, kind, 1, 1);
+        VOID_OF(c, 48, (void*, void*, u32, const Box*, const void*, u32, u32), cloned, 0, &part, blocks, bytes, bytes);
+        bc_picture(cloned, into, to, ps, kind, 1);
+        say("  BC%d: uploaded, copied and updated\n", kind);
+        HRESULT_OF(cloned, 2, (void*));
+        HRESULT_OF(src, 2, (void*));
+    }
+    check("device lost after unused graphics state", HRESULT_OF(d, 39, (void*)));
+    say("  unused wireframe and multiple viewports: OK\n");
+}
+
+// With software BC decoding the original compressed bits cannot be recovered.
+// The copy must report a lost device, not yield fabricated compressed data.
+static void bc_refused(void) {
+    u8 blocks[32] = {0};
+    TextureDesc desc = {8, 8, 1, 1, 71, 1, 0, 0, SEEN, 0, 0};
+    Data data = {blocks, 16, 32};
+    void *src = 0, *back = 0;
+    check("no BC texture", HRESULT_OF(d, 5, (void*, const TextureDesc*, const Data*, void**), &desc, &data, &src));
+    desc.usage = 3, desc.bind = 0, desc.cpu = 0x20000;
+    check("no BC staging texture", HRESULT_OF(d, 5, (void*, const TextureDesc*, const Data*, void**), &desc, 0, &back));
+    VOID_OF(c, 47, (void*, void*, void*), back, src);
+    Mapped m = {0};
+    HR hr = HRESULT_OF(c, 14, (void*, void*, u32, u32, u32, Mapped*), back, 0, 1, 0, &m);
+    HR removed = HRESULT_OF(d, 39, (void*));  // GetDeviceRemovedReason
+    if (hr >= 0) VOID_OF(c, 15, (void*, void*, u32), back, 0);
+    if (hr >= 0 || removed >= 0)
+        say("BC readback did not refuse the device: map %x, device %x\n", hr, removed), ExitProcess(1);
+    say("  decoded BC readback refused\n");
 }
 
 // ---- only alpha ----
@@ -529,6 +642,10 @@ void start(void) {
     const char* by = start_device();
     say("drawn by %s\n", by);
     if (other[0] == 'c' && other[1] == 'h') chain(), ExitProcess(0);
+    if (other[0] == 'b' && other[1] == 'c') {
+        if (other[2] == '_') bc_refused(); else compressed();
+        ExitProcess(0);
+    }
     only_alpha();
     lists();
     video();

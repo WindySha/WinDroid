@@ -1,0 +1,14 @@
+drawn by the GPU
+  decoded BC readback refused
+drawn by the GPU
+  decoded BC readback refused
+drawn by the GPU
+  BC1: uploaded, copied and updated
+  BC2: uploaded, copied and updated
+  BC3: uploaded, copied and updated
+  BC4: uploaded, copied and updated
+  BC5: uploaded, copied and updated
+  unused wireframe and multiple viewports: OK
+[exit 0]
+[gpu] gpu.exe needs readback of unpacked BC1-5 blocks, which this driver cannot provide; this program falls back to WARP (not counted as a loss)
+[gpu] gpu32.exe needs readback of unpacked BC1-5 blocks, which this driver cannot provide; this program falls back to WARP (not counted as a loss)

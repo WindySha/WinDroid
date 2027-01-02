@@ -1,0 +1,13 @@
+LIBRARY kernelbase.dll
+EXPORTS
+AcquireSRWLockExclusive
+GetModuleHandleW
+GetProcAddress
+GetProcessHeap
+GetTickCount64
+HeapAlloc
+HeapFree
+ReleaseSRWLockExclusive
+Sleep
+VirtualAlloc
+VirtualFree

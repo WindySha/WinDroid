@@ -6,6 +6,8 @@
 
 namespace gpu {
 
+inline bool g_decode_bc = false;    // BC1-3, unpacked where Start cannot sample blocks
+inline bool g_decode_rgtc = false;  // BC4-5
 inline bool g_decode_bptc = false;  // the GPU has no BC6H and BC7: their images are of plain texels
 inline bool g_emulate_a8 = false;   // the GPU has no VK_KHR_maintenance5 (VK_FORMAT_A8_UNORM_KHR): emulate with R8_UNORM
 
@@ -16,7 +18,7 @@ struct Format {
     uint8_t type = 0;                      // to shaders: 0 float, 1 unsigned, 2 signed
     uint8_t block = 1;
     uint8_t view = 0;                      // 1: alpha reads as one; 2: the depth, 3: the stencil of a depth buffer; 4: an A8 that is an R8
-    uint8_t decode = 0;                    // 6 and 7: BC6H and BC7, unpacked on their way
+    uint8_t decode = 0;                    // 1 to 7: BC1 through BC7, unpacked on their way
 };
 
 inline Format format_of(uint32_t dxgi) {
@@ -48,11 +50,14 @@ inline Format format_of(uint32_t dxgi) {
         return g_emulate_a8 ? Format{VK_FORMAT_R8_UNORM, VK_FORMAT_UNDEFINED, 1, 0, 1, 4}
                             : Format{VK_FORMAT_A8_UNORM_KHR, VK_FORMAT_UNDEFINED, 1, 0};
     F(67, E5B9G9R9_UFLOAT_PACK32, 4, 0)
-    F(70, BC1_RGBA_UNORM_BLOCK, 8, 0, 4) F(71, BC1_RGBA_UNORM_BLOCK, 8, 0, 4) F(72, BC1_RGBA_SRGB_BLOCK, 8, 0, 4)
-    F(73, BC2_UNORM_BLOCK, 16, 0, 4) F(74, BC2_UNORM_BLOCK, 16, 0, 4) F(75, BC2_SRGB_BLOCK, 16, 0, 4)
-    F(76, BC3_UNORM_BLOCK, 16, 0, 4) F(77, BC3_UNORM_BLOCK, 16, 0, 4) F(78, BC3_SRGB_BLOCK, 16, 0, 4)
-    F(79, BC4_UNORM_BLOCK, 8, 0, 4) F(80, BC4_UNORM_BLOCK, 8, 0, 4) F(81, BC4_SNORM_BLOCK, 8, 0, 4)
-    F(82, BC5_UNORM_BLOCK, 16, 0, 4) F(83, BC5_UNORM_BLOCK, 16, 0, 4) F(84, BC5_SNORM_BLOCK, 16, 0, 4)
+#define P(id, name, bytes, plain, which) \
+    case id: return (which > 3 ? g_decode_rgtc : g_decode_bc) ? Format{VK_FORMAT_##plain, VK_FORMAT_UNDEFINED, bytes, 0, 4, 0, which} : Format{VK_FORMAT_##name, VK_FORMAT_UNDEFINED, bytes, 0, 4};
+    P(70, BC1_RGBA_UNORM_BLOCK, 8, R8G8B8A8_UNORM, 1) P(71, BC1_RGBA_UNORM_BLOCK, 8, R8G8B8A8_UNORM, 1) P(72, BC1_RGBA_SRGB_BLOCK, 8, R8G8B8A8_SRGB, 1)
+    P(73, BC2_UNORM_BLOCK, 16, R8G8B8A8_UNORM, 2) P(74, BC2_UNORM_BLOCK, 16, R8G8B8A8_UNORM, 2) P(75, BC2_SRGB_BLOCK, 16, R8G8B8A8_SRGB, 2)
+    P(76, BC3_UNORM_BLOCK, 16, R8G8B8A8_UNORM, 3) P(77, BC3_UNORM_BLOCK, 16, R8G8B8A8_UNORM, 3) P(78, BC3_SRGB_BLOCK, 16, R8G8B8A8_SRGB, 3)
+    P(79, BC4_UNORM_BLOCK, 8, R8_UNORM, 4) P(80, BC4_UNORM_BLOCK, 8, R8_UNORM, 4) P(81, BC4_SNORM_BLOCK, 8, R8_SNORM, 4)
+    P(82, BC5_UNORM_BLOCK, 16, R8G8_UNORM, 5) P(83, BC5_UNORM_BLOCK, 16, R8G8_UNORM, 5) P(84, BC5_SNORM_BLOCK, 16, R8G8_SNORM, 5)
+#undef P
     F(85, R5G6B5_UNORM_PACK16, 2, 0) F(86, A1R5G5B5_UNORM_PACK16, 2, 0)
     F(87, B8G8R8A8_UNORM, 4, 0) F(88, B8G8R8A8_UNORM, 4, 0, 1, 1)
     F(90, B8G8R8A8_UNORM, 4, 0) F(91, B8G8R8A8_SRGB, 4, 0) F(92, B8G8R8A8_UNORM, 4, 0, 1, 1) F(93, B8G8R8A8_SRGB, 4, 0, 1, 1)
