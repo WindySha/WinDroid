@@ -249,7 +249,7 @@ reason = "the same for 32-bit programs, of which Photos and Camera are two"
 [[ours]]
 path = 'Windows\SysArm32\forwarders\advapi32.dll'
 source = 'work/build/driver/forwarders/advapi32.dll'
-sha256 = '76bc79712a5a6a97a8c8a4780c7217881000583a9d6484f470ae62985cb298da'
+sha256 = '3f4da1b91651d241fb9ba1ad4eff4c23a5f4da5b4f497823ced3410608dfa986'
 rights_of = 'Windows\System32\forwarders\advapi32.dll'
 made_by = 'kernel/driver/forwarders/build.sh'
 reason = "the 32-bit half of a forwarder that Windows has for 64-bit programs only: docs/research/04-arm32.md, 12.4"
@@ -281,7 +281,7 @@ reason = "the 32-bit half of a forwarder that Windows has for 64-bit programs on
 [[ours]]
 path = 'Windows\SysArm32\forwarders\kernel32.dll'
 source = 'work/build/driver/forwarders/kernel32.dll'
-sha256 = 'e5f55ac606ee7eab9d7393e3c8005f8d47ad193e01528c85f9542897838e77a4'
+sha256 = '3aaea264247c1fca37c825254e93527b5e3540928d5e45bfa0afd0d671c68512'
 rights_of = 'Windows\System32\forwarders\kernel32.dll'
 made_by = 'kernel/driver/forwarders/build.sh'
 reason = "the 32-bit half of a forwarder that Windows has for 64-bit programs only: docs/research/04-arm32.md, 12.4"
@@ -365,6 +365,14 @@ sha256 = '1f18c3b85643528466e0d3c4dd255bef43b44d3f166e6b653074f660e6e7f38d'
 rights_of = 'Windows\System32\forwarders\winmm.dll'
 made_by = 'kernel/driver/forwarders/build.sh'
 reason = "the 32-bit half of a forwarder that Windows has for 64-bit programs only: docs/research/04-arm32.md, 12.4"
+
+[[ours]]
+path = 'Windows\SysArm32\forwarders\wsock32.dll'
+source = 'work/build/driver/forwarders/wsock32.dll'
+sha256 = 'cdcdec1b77007c3a7379157b47c49c9a805dcbb46858bcee5778128ed62a1fa4'
+rights_of = 'Windows\SysArm32\ws2_32.dll'
+made_by = 'kernel/driver/forwarders/build.sh'
+reason = "legacy Winsock ordinals needed by the Gecko ARM32 port, forwarded to WS2_32"
 
 [[ours]]
 path = 'Windows\SysArm32\forwarders\wtsapi32.dll'
